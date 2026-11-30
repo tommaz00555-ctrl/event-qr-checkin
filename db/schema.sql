@@ -1,0 +1,49 @@
+﻿CREATE DATABASE IF NOT EXISTS event_qr_checkin
+  CHARACTER SET utf8mb4
+  COLLATE utf8mb4_unicode_ci;
+
+USE event_qr_checkin;
+
+CREATE TABLE IF NOT EXISTS events (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  title VARCHAR(180) NOT NULL,
+  description TEXT NULL,
+  venue VARCHAR(180) NOT NULL,
+  event_date DATETIME NOT NULL,
+  capacity INT NOT NULL DEFAULT 50,
+  status ENUM('PUBLISHED', 'CLOSED') NOT NULL DEFAULT 'PUBLISHED',
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  INDEX idx_events_status_date (status, event_date)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS registrations (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  event_id INT NOT NULL,
+  ticket_code VARCHAR(40) NOT NULL UNIQUE,
+  full_name VARCHAR(150) NOT NULL,
+  email VARCHAR(180) NOT NULL,
+  mobile VARCHAR(20) NOT NULL,
+  source ENUM('ONLINE', 'WALK_IN') NOT NULL DEFAULT 'ONLINE',
+  status ENUM('REGISTERED', 'CHECKED_IN', 'CANCELLED') NOT NULL DEFAULT 'REGISTERED',
+  checked_in_at DATETIME NULL,
+  cancelled_at DATETIME NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  CONSTRAINT fk_registrations_event
+    FOREIGN KEY (event_id) REFERENCES events(id)
+    ON DELETE CASCADE,
+  UNIQUE KEY uq_event_email (event_id, email),
+  INDEX idx_registrations_event_status (event_id, status),
+  INDEX idx_registrations_ticket (ticket_code)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS staff_users (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  username VARCHAR(80) NOT NULL UNIQUE,
+  password_hash VARCHAR(255) NOT NULL,
+  full_name VARCHAR(150) NOT NULL,
+  role ENUM('ADMIN', 'STAFF') NOT NULL DEFAULT 'STAFF',
+  is_active TINYINT(1) NOT NULL DEFAULT 1,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
