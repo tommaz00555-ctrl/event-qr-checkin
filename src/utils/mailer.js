@@ -10,14 +10,20 @@ function getTransporter() {
     return null;
   }
 
+  const port = Number(SMTP_PORT || 587);
+  const secure = String(SMTP_SECURE).toLowerCase() === 'true' || port === 465;
+
   transporter = nodemailer.createTransport({
     host: SMTP_HOST,
-    port: Number(SMTP_PORT || 587),
-    secure: String(SMTP_SECURE).toLowerCase() === 'true',
+    port,
+    secure,
     auth: {
       user: SMTP_USER,
       pass: SMTP_PASS
-    }
+    },
+    connectionTimeout: 10000,
+    greetingTimeout: 10000,
+    socketTimeout: 15000
   });
 
   return transporter;
@@ -88,7 +94,7 @@ async function sendTicketPassEmail({
     </div>
   `;
 
-  await client.sendMail({
+  const info = await client.sendMail({
     from,
     to,
     subject: `Your QR Ticket Pass: ${eventTitle} (${ticketCode})`,
@@ -105,7 +111,8 @@ async function sendTicketPassEmail({
       : []
   });
 
-  return { sent: true };
+  console.log(`[Mailer] Pass email sent to ${to} (${ticketCode}): ${info.messageId}`);
+  return { sent: true, messageId: info.messageId };
 }
 
 async function sendCancellationEmail({ to, fullName, ticketCode, eventTitle }) {
@@ -114,14 +121,15 @@ async function sendCancellationEmail({ to, fullName, ticketCode, eventTitle }) {
 
   const from = process.env.SMTP_FROM || process.env.SMTP_USER;
 
-  await client.sendMail({
+  const info = await client.sendMail({
     from,
     to,
     subject: `Registration Cancelled: ${eventTitle} (${ticketCode})`,
     text: `Hi ${fullName},\n\nYour registration (${ticketCode}) for ${eventTitle} has been cancelled and your spot has been released.\n\nIf this was a mistake, you can register again while spots remain available.`
   });
 
-  return { sent: true };
+  console.log(`[Mailer] Cancellation email sent to ${to} (${ticketCode}): ${info.messageId}`);
+  return { sent: true, messageId: info.messageId };
 }
 
 module.exports = {

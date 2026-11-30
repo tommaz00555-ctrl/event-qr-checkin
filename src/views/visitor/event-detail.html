@@ -136,15 +136,15 @@
   </style>
 </head>
 <body>
- <header class="topbar">
-  <div class="topbar-inner">
-    <a class="brand" href="/">CubeTech // Events</a>
-    <nav class="nav-links">
-      <a href="/">Events</a>
-      <a href="/ticket">Find Ticket</a>
-    </nav>
-  </div>
-</header>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="/">CubeTech // Events</a>
+      <nav class="nav-links" id="public-nav">
+        <a href="/">Events</a>
+        <a href="/ticket">Find Ticket</a>
+      </nav>
+    </div>
+  </header>
 
   <main class="container">
     <div class="page-head">
@@ -265,8 +265,9 @@
       try {
         const res = await fetch('/api/staff/me');
         const data = await res.json();
-        if (data.authenticated) {
-          document.getElementById('public-nav').innerHTML = `
+        const nav = document.getElementById('public-nav');
+        if (data.authenticated && nav) {
+          nav.innerHTML = `
             <a href="/" class="active">Events</a>
             <a href="/ticket">Find Ticket</a>
             <a href="/staff/checkin">Check-In</a>
@@ -340,7 +341,7 @@
         <div style="text-align:center;animation:riseIn 0.45s var(--ease-tech) both;">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px;">
             <span class="spec-label">REGISTRATION CONFIRMED</span>
-            <span class="badge badge-ok">${escapeHtml(reg.status || 'Confirmed')}</span>
+            <span class="badge badge-ok">${escapeHtml(reg.status || 'REGISTERED')}</span>
           </div>
 
           <h2 style="font-size:1.25rem;margin-bottom:2px;">${escapeHtml(reg.event.title)}</h2>
