@@ -187,6 +187,37 @@ All event schedules and check-in timestamps should follow Philippine Standard Ti
 - Make sure the system clock and database timezone settings are properly configured.
 - Test registration, ticket lookup, and check-in workflows before production deployment.
 
+
+## Application Access
+
+| Portal         | Production URL (Railway)                                                                                   | Local Development URL                                                  |
+| -------------- | ---------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| Visitor Portal | [https://event-qr-checkin-production.up.railway.app/](https://event-qr-checkin-production.up.railway.app/) | [http://localhost:3000/](http://localhost:3000/)                       |
+| Staff Login    | [https://event-qr-checkin-production.up.railway.app/staff/login](https://event-qr-checkin-production.up.railway.app/staff/login) | [http://localhost:3000/staff/login](http://localhost:3000/staff/login) |
+
+### Demo Staff Account
+
+| Credential | Value           |
+| ---------- | --------------- |
+| Username   | `admin`         |
+| Password   | `StaffPass123!` |
+
+**Security Notice:** The demo credentials are provided for evaluation and testing. Change the default password before long-term production use.
+
+---
+
+## Features and Verification Checklist
+
+| # | Feature / Scenario                                                  | Expected Result                                                                                                                                                                              | Status    |
+| - | ------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------- |
+| 1 | Upcoming Events (`/`)                                               | Displays published events using Cebu local time (Asia/Manila), 12-hour AM/PM format, event capacity, available slots, and open-event filters.                                                | Completed |
+| 2 | Full Event State                                                    | Full events display a "Full" status, with registration buttons and inputs disabled.                                                                                                          | Completed |
+| 3 | Attendee Registration                                               | Validates attendee name, email, and 11-digit `09XXXXXXXXX` mobile number; prevents duplicate email registrations per event; generates ticket code and QR code; sends ticket through email.   | Completed |
+| 4 | Ticket Lookup (`/ticket`)                                           | Retrieves tickets using ticket code and email or mobile number. Displays "Ticket not found" when the information does not match.                                                             | Completed |
+| 5 | Staff Route and History Protection                                  | Redirects unauthenticated users to `/staff/login`. Implements no-store headers, `pageshow` handling, and Backspace navigation protection to prevent accessing staff pages after logout.      | Completed |
+| 6 | Door Check-In and Walk-In (`/staff/checkin`)                        | Displays green for successful check-ins, yellow for already checked-in tickets with the first check-in time, and red for invalid tickets. Supports walk-in pass issuance and email delivery. | Completed |
+| 7 | Attendee and Event Management (`/staff/attendees`, `/staff/events`) | Displays registered and checked-in totals, filters attendees, cancels registrations with email notifications, and allows staff to manage events.                                             | Completed |
+
 ---
 
 **CubeTech QR Event Check-In**
