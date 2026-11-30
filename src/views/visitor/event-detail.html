@@ -1,0 +1,450 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Event Registration — CubeTech QR Check-in</title>
+  <link rel="stylesheet" href="/css/styles.css" />
+  <style>
+    .page-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-end;
+      gap: 16px;
+      flex-wrap: wrap;
+      padding-bottom: 18px;
+      margin-bottom: 24px;
+      border-bottom: 1px solid var(--line);
+    }
+
+    .detail-workspace {
+      display: grid;
+      grid-template-columns: minmax(320px, 1.05fr) minmax(340px, 1.15fr);
+      gap: 22px;
+      align-items: stretch;
+    }
+
+    @media (max-width: 860px) {
+      .detail-workspace {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    .spec-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+      margin: 16px 0;
+      padding: 14px;
+      border-radius: 8px;
+      background: var(--surface-2);
+      border: 1px solid var(--line);
+    }
+
+    .spec-label {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.68rem;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--muted);
+    }
+
+    .spec-val {
+      font-size: 0.88rem;
+      font-weight: 600;
+      color: var(--ink);
+      margin-top: 2px;
+    }
+
+    .pass-standby {
+      border: 1px dashed var(--line-strong);
+      border-radius: var(--radius);
+      padding: 36px 24px;
+      text-align: center;
+      background: var(--surface-2);
+    }
+
+    .standby-reticle {
+      width: 104px;
+      height: 104px;
+      margin: 0 auto 14px;
+      border: 1px solid var(--line-strong);
+      border-radius: 10px;
+      background: #ffffff;
+      display: grid;
+      place-items: center;
+      position: relative;
+      overflow: hidden;
+    }
+
+    .standby-reticle::after {
+      content: '';
+      position: absolute;
+      left: 0;
+      right: 0;
+      height: 2px;
+      background: var(--ink);
+      animation: laserScan 2.4s ease-in-out infinite;
+    }
+
+    .pass-actions {
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin-top: 14px;
+    }
+
+    .pass-actions > * {
+      flex: 1 1 160px;
+    }
+
+    .bottom-strip {
+      margin-top: 24px;
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+      gap: 16px;
+    }
+
+    .strip-card {
+      padding: 16px 18px;
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      background: #ffffff;
+      box-shadow: var(--shadow-soft);
+      animation: riseIn 0.6s var(--ease-tech) both;
+    }
+
+    @media print {
+      .topbar, .page-head, .bottom-strip, #reg-form-wrap, .no-print {
+        display: none !important;
+      }
+      body {
+        background: #ffffff !important;
+      }
+      body::before {
+        display: none !important;
+      }
+      .container {
+        padding: 0 !important;
+        max-width: 100% !important;
+      }
+      .card {
+        box-shadow: none !important;
+        border: 1px solid #09090b !important;
+      }
+    }
+  </style>
+</head>
+<body>
+ <header class="topbar">
+  <div class="topbar-inner">
+    <a class="brand" href="/">CubeTech // Events</a>
+    <nav class="nav-links">
+      <a href="/">Events</a>
+      <a href="/ticket">Find Ticket</a>
+    </nav>
+  </div>
+</header>
+
+  <main class="container">
+    <div class="page-head">
+      <div>
+        <div style="margin-bottom:8px;">
+          <a href="/" class="meta mono" style="font-size:0.74rem;text-decoration:none;">&larr; BACK TO EVENTS</a>
+        </div>
+        <h1 id="ev-title">Loading Event...</h1>
+        <p id="ev-sub" class="meta mono" style="font-size:0.76rem;">EVENT BRIEF // REGISTRATION PORTAL</p>
+      </div>
+      <div id="ev-badge-wrap"></div>
+    </div>
+
+    <div class="detail-workspace">
+      <!-- Left Column: Event Brief & Registration Form -->
+      <section class="card" style="display:flex;flex-direction:column;justify-content:space-between;">
+        <div>
+          <span class="spec-label">EVENT SPECIFICATIONS</span>
+          <p id="ev-desc" class="meta" style="margin:8px 0 12px;color:var(--ink);">Loading event details...</p>
+
+          <div class="spec-grid">
+            <div>
+              <div class="spec-label">Date</div>
+              <div id="ev-date" class="spec-val">—</div>
+            </div>
+            <div>
+              <div class="spec-label">Time (Cebu)</div>
+              <div id="ev-time" class="spec-val">—</div>
+            </div>
+            <div style="grid-column:span 2;">
+              <div class="spec-label">Venue</div>
+              <div id="ev-venue" class="spec-val">—</div>
+            </div>
+            <div style="grid-column:span 2;">
+              <div class="spec-label">Capacity Allocation</div>
+              <div id="ev-spots" class="spec-val mono" style="font-size:0.84rem;">—</div>
+              <div class="meter-track">
+                <div id="ev-meter" class="meter-fill" style="transform:scaleX(0);"></div>
+              </div>
+            </div>
+          </div>
+
+          <div id="reg-status-banner"></div>
+
+          <div id="reg-form-wrap" style="margin-top:16px;padding-top:16px;border-top:1px solid var(--line);">
+            <h2 style="margin-bottom:12px;">Attendee Registration</h2>
+            <form id="register-form" novalidate>
+              <div class="field">
+                <label for="full_name">Full Name</label>
+                <input id="full_name" name="full_name" type="text" placeholder="Juan Dela Cruz" required />
+                <div id="err-full_name" class="field-error"></div>
+              </div>
+
+              <div class="field">
+                <label for="email">Email Address</label>
+                <input id="email" name="email" type="email" placeholder="juan@example.com" required />
+                <div id="err-email" class="field-error"></div>
+              </div>
+
+              <div class="field">
+                <label for="mobile">Mobile Number (PH 11-Digit)</label>
+                <input id="mobile" name="mobile" type="tel" class="mono" placeholder="09171234567" required />
+                <div id="err-mobile" class="field-error"></div>
+              </div>
+
+              <button id="register-btn" type="submit" style="width:100%;">Complete Registration &amp; Generate QR &rarr;</button>
+            </form>
+          </div>
+        </div>
+      </section>
+
+      <!-- Right Column: Generated Digital Pass Stage -->
+      <section class="card" id="ticket-stage" style="display:flex;flex-direction:column;justify-content:center;">
+        <div class="pass-standby">
+          <div class="standby-reticle">
+            <span class="mono" style="font-size:0.7rem;font-weight:700;color:var(--muted);">QR // PASS</span>
+          </div>
+          <h2 style="margin-bottom:6px;">Awaiting Registration</h2>
+          <p class="meta" style="max-width:340px;margin:0 auto;">
+            Complete the form on the left to lock in your spot and render your instant QR pass.
+          </p>
+        </div>
+      </section>
+    </div>
+
+    <section class="bottom-strip" aria-label="Registration notes">
+      <div class="strip-card" style="animation-delay:100ms;">
+        <div class="spec-label">01 // ONE PASS PER EMAIL</div>
+        <div style="font-weight:600;font-size:0.92rem;margin:3px 0;">Duplicate Protection</div>
+        <p class="meta">Each email address can hold one active registration per event.</p>
+      </div>
+      <div class="strip-card" style="animation-delay:180ms;">
+        <div class="spec-label">02 // INSTANT RECOVERY</div>
+        <div style="font-weight:600;font-size:0.92rem;margin:3px 0;">Look Up Anytime</div>
+        <p class="meta">Need your pass later? Visit Find Ticket with your ticket code and contact.</p>
+      </div>
+      <div class="strip-card" style="animation-delay:260ms;">
+        <div class="spec-label">03 // DOOR READY</div>
+        <div style="font-weight:600;font-size:0.92rem;margin:3px 0;">Download or Print</div>
+        <p class="meta">Save your QR PNG or print your pass directly before heading to the venue.</p>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    const eventId = window.location.pathname.split('/').filter(Boolean).pop();
+
+    function escapeHtml(value) {
+      return String(value ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    async function syncStaffNav() {
+      try {
+        const res = await fetch('/api/staff/me');
+        const data = await res.json();
+        if (data.authenticated) {
+          document.getElementById('public-nav').innerHTML = `
+            <a href="/" class="active">Events</a>
+            <a href="/ticket">Find Ticket</a>
+            <a href="/staff/checkin">Check-In</a>
+            <a href="/staff/attendees">Attendees</a>
+            <a href="/staff/events">Manage Events</a>
+          `;
+        }
+      } catch (_) {}
+    }
+
+    function clearFieldErrors() {
+      ['full_name', 'email', 'mobile'].forEach((field) => {
+        document.getElementById(`err-${field}`).textContent = '';
+      });
+      document.getElementById('reg-status-banner').innerHTML = '';
+    }
+
+    function setFormDisabled(disabled, labelText) {
+      const form = document.getElementById('register-form');
+      form.querySelectorAll('input').forEach((el) => {
+        el.disabled = disabled;
+      });
+      const btn = document.getElementById('register-btn');
+      btn.disabled = disabled;
+      if (labelText) btn.textContent = labelText;
+    }
+
+    function applyEventState(ev) {
+      document.title = `${ev.title} — CubeTech QR Check-in`;
+      document.getElementById('ev-title').textContent = ev.title;
+      document.getElementById('ev-desc').textContent =
+        ev.description || 'Event pass and QR door check-in included.';
+      document.getElementById('ev-date').textContent = ev.date_label;
+      document.getElementById('ev-time').textContent = `${ev.start_time_label} – ${ev.end_time_label}`;
+      document.getElementById('ev-venue').textContent = ev.venue;
+
+      const capacity = Math.max(1, Number(ev.capacity) || 1);
+      const spotsLeft = Math.max(0, Number(ev.spots_left) || 0);
+      const fillRatio = Math.min(1, Math.max(0, (capacity - spotsLeft) / capacity));
+
+      document.getElementById('ev-spots').textContent = ev.is_full
+        ? `Full (0 of ${capacity} spots left)`
+        : `${spotsLeft} of ${capacity} spots left`;
+
+      const meter = document.getElementById('ev-meter');
+      meter.className = `meter-fill ${ev.is_full ? 'full' : ''}`;
+      meter.style.transform = `scaleX(${fillRatio})`;
+
+      const badgeWrap = document.getElementById('ev-badge-wrap');
+      const bannerWrap = document.getElementById('reg-status-banner');
+
+      if (ev.is_ended) {
+        badgeWrap.innerHTML = '<span class="badge badge-danger">Ended</span>';
+        bannerWrap.innerHTML =
+          '<div class="result-box result-invalid">Registration closed — this event has already ended.</div>';
+        setFormDisabled(true, 'Event Ended');
+      } else if (ev.is_full) {
+        badgeWrap.innerHTML = '<span class="badge badge-danger">Full</span>';
+        bannerWrap.innerHTML =
+          '<div class="result-box result-invalid">This event has reached full capacity.</div>';
+        setFormDisabled(true, 'Event Full');
+      } else {
+        badgeWrap.innerHTML = '<span class="badge badge-ok">Open</span>';
+        setFormDisabled(false, 'Complete Registration & Generate QR →');
+      }
+    }
+
+    function renderTicketPass(reg) {
+      const stage = document.getElementById('ticket-stage');
+      stage.innerHTML = `
+        <div style="text-align:center;animation:riseIn 0.45s var(--ease-tech) both;">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px;">
+            <span class="spec-label">REGISTRATION CONFIRMED</span>
+            <span class="badge badge-ok">${escapeHtml(reg.status || 'Confirmed')}</span>
+          </div>
+
+          <h2 style="font-size:1.25rem;margin-bottom:2px;">${escapeHtml(reg.event.title)}</h2>
+          <p class="meta">Attendee: <strong style="color:var(--ink);">${escapeHtml(reg.full_name)}</strong></p>
+
+          <div class="qr-frame">
+            <img src="${reg.qr_data_url}" alt="QR pass for ${escapeHtml(reg.ticket_code)}" />
+          </div>
+
+          <div class="ticket-code">${escapeHtml(reg.ticket_code)}</div>
+
+          <div class="spec-grid" style="text-align:left;">
+            <div>
+              <div class="spec-label">Date</div>
+              <div class="spec-val">${escapeHtml(reg.event.date_label)}</div>
+            </div>
+            <div>
+              <div class="spec-label">Time (Cebu)</div>
+              <div class="spec-val">${escapeHtml(reg.event.start_time_label)} – ${escapeHtml(reg.event.end_time_label)}</div>
+            </div>
+            <div style="grid-column:span 2;">
+              <div class="spec-label">Venue</div>
+              <div class="spec-val">${escapeHtml(reg.event.venue)}</div>
+            </div>
+          </div>
+
+          <div class="pass-actions no-print">
+            <a
+              class="btn"
+              href="${reg.qr_data_url}"
+              download="ticket-${escapeHtml(reg.ticket_code)}.png"
+            >Download QR PNG</a>
+            <button type="button" class="btn-secondary" onclick="window.print()">Print Pass</button>
+          </div>
+        </div>
+      `;
+    }
+
+    async function loadEventDetail() {
+      try {
+        const res = await fetch(`/api/events/${encodeURIComponent(eventId)}`);
+        const data = await res.json();
+        if (!res.ok || !data.event) {
+          throw new Error(data.error || 'Event not found.');
+        }
+        applyEventState(data.event);
+      } catch (err) {
+        document.getElementById('ev-title').textContent = 'Event Unavailable';
+        document.getElementById('reg-status-banner').innerHTML =
+          `<div class="result-box result-invalid">${escapeHtml(err.message || 'Unable to load event.')}</div>`;
+        setFormDisabled(true, 'Unavailable');
+      }
+    }
+
+    document.getElementById('register-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      clearFieldErrors();
+
+      const payload = {
+        full_name: document.getElementById('full_name').value.trim(),
+        email: document.getElementById('email').value.trim(),
+        mobile: document.getElementById('mobile').value.trim()
+      };
+
+      const btn = document.getElementById('register-btn');
+      btn.disabled = true;
+      btn.textContent = 'Registering...';
+
+      try {
+        const res = await fetch(`/api/events/${encodeURIComponent(eventId)}/register`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        const data = await res.json();
+
+        if (!res.ok) {
+          if (data.fieldErrors) {
+            Object.entries(data.fieldErrors).forEach(([key, msg]) => {
+              const errEl = document.getElementById(`err-${key}`);
+              if (errEl) errEl.textContent = msg;
+            });
+          }
+          document.getElementById('reg-status-banner').innerHTML =
+            `<div class="result-box result-invalid">${escapeHtml(data.error || 'Registration could not be completed.')}</div>`;
+          btn.disabled = false;
+          btn.textContent = 'Complete Registration & Generate QR →';
+          return;
+        }
+
+        document.getElementById('reg-status-banner').innerHTML =
+          `<div class="result-box result-checked_in">Ticket <strong>${escapeHtml(data.registration.ticket_code)}</strong> issued!</div>`;
+        renderTicketPass(data.registration);
+        await loadEventDetail();
+      } catch (err) {
+        document.getElementById('reg-status-banner').innerHTML =
+          '<div class="result-box result-invalid">Network error during registration. Please try again.</div>';
+        btn.disabled = false;
+        btn.textContent = 'Complete Registration & Generate QR →';
+      }
+    });
+
+    syncStaffNav();
+    loadEventDetail();
+  </script>
+</body>
+</html>

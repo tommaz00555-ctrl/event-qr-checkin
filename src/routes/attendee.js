@@ -1,0 +1,324 @@
+const express = require('express');
+const QRCode = require('qrcode');
+const pool = require('../config/db');
+const { generateTicketCode } = require('../utils/ticket');
+const { formatEventDate, formatTime12h, formatDateTimeManila } = require('../utils/time');
+const { sendTicketPassEmail } = require('../utils/mailer');
+
+const router = express.Router();
+
+const MOBILE_PH_REGEX = /^09\d{9}$/;
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+async function getEventWithCounts(eventId) {
+  const [rows] = await pool.query(
+    `SELECT
+       e.id,
+       e.title,
+       e.description,
+       e.venue,
+       e.starts_at,
+       e.ends_at,
+       e.capacity,
+       e.status,
+       COUNT(CASE WHEN r.status IN ('Confirmed', 'Checked in') THEN 1 END) AS active_count
+     FROM events e
+     LEFT JOIN registrations r ON r.event_id = e.id
+     WHERE e.id = ?
+     GROUP BY e.id, e.title, e.description, e.venue, e.starts_at, e.ends_at, e.capacity, e.status`,
+    [eventId]
+  );
+
+  if (!rows.length) return null;
+
+  const ev = rows[0];
+  const isEnded = new Date(ev.ends_at) < new Date() || ev.status === 'Closed';
+  const activeCount = Number(ev.active_count || 0);
+  const spotsLeft = Math.max(0, Number(ev.capacity) - activeCount);
+
+  return {
+    ...ev,
+    active_count: activeCount,
+    spots_left: spotsLeft,
+    is_full: spotsLeft <= 0,
+    is_ended: isEnded,
+    date_label: formatEventDate(ev.starts_at),
+    start_time_label: formatTime12h(ev.starts_at),
+    end_time_label: formatTime12h(ev.ends_at)
+  };
+}
+
+router.get('/events', async (req, res) => {
+  try {
+    const [rows] = await pool.query(
+      `SELECT
+         e.id,
+         e.title,
+         e.description,
+         e.venue,
+         e.starts_at,
+         e.ends_at,
+         e.capacity,
+         e.status,
+         COUNT(CASE WHEN r.status IN ('Confirmed', 'Checked in') THEN 1 END) AS active_count
+       FROM events e
+       LEFT JOIN registrations r ON r.event_id = e.id
+       WHERE e.status = 'Published'
+       GROUP BY e.id, e.title, e.description, e.venue, e.starts_at, e.ends_at, e.capacity, e.status
+       ORDER BY e.starts_at ASC`
+    );
+
+    const now = new Date();
+    const events = rows.map((ev) => {
+      const isEnded = new Date(ev.ends_at) < now;
+      const activeCount = Number(ev.active_count || 0);
+      const spotsLeft = Math.max(0, Number(ev.capacity) - activeCount);
+
+      return {
+        id: ev.id,
+        title: ev.title,
+        description: ev.description,
+        venue: ev.venue,
+        capacity: ev.capacity,
+        active_count: activeCount,
+        spots_left: spotsLeft,
+        is_full: spotsLeft <= 0,
+        is_ended: isEnded,
+        date_label: formatEventDate(ev.starts_at),
+        start_time_label: formatTime12h(ev.starts_at),
+        end_time_label: formatTime12h(ev.ends_at)
+      };
+    });
+
+    return res.json({ events });
+  } catch (err) {
+    console.error('GET /api/events error:', err);
+    return res.status(500).json({ error: err.message || 'Failed to load events.' });
+  }
+});
+
+router.get('/events/:id', async (req, res) => {
+  try {
+    const eventId = Number(req.params.id);
+    if (!Number.isInteger(eventId) || eventId <= 0) {
+      return res.status(400).json({ error: 'Invalid event ID.' });
+    }
+
+    const ev = await getEventWithCounts(eventId);
+    if (!ev || ev.status !== 'Published') {
+      return res.status(404).json({ error: 'Event not found.' });
+    }
+
+    return res.json({ event: ev });
+  } catch (err) {
+    console.error('GET /api/events/:id error:', err);
+    return res.status(500).json({ error: 'Failed to load event details.' });
+  }
+});
+
+router.post('/events/:id/register', async (req, res) => {
+  try {
+    const eventId = Number(req.params.id);
+    if (!Number.isInteger(eventId) || eventId <= 0) {
+      return res.status(400).json({ error: 'Invalid event ID.' });
+    }
+
+    const fullName = String(req.body.full_name || '').trim();
+    const email = String(req.body.email || '').trim().toLowerCase();
+    const mobile = String(req.body.mobile || '').trim();
+
+    const fieldErrors = {};
+    if (!fullName) {
+      fieldErrors.full_name = 'Full name is required.';
+    }
+    if (!email) {
+      fieldErrors.email = 'Email is required.';
+    } else if (!EMAIL_REGEX.test(email)) {
+      fieldErrors.email = 'Please enter a valid email address.';
+    }
+    if (!mobile) {
+      fieldErrors.mobile = 'Mobile number is required.';
+    } else if (!MOBILE_PH_REGEX.test(mobile)) {
+      fieldErrors.mobile = 'Mobile number must be 11 digits starting with 09 (e.g., 09171234567).';
+    }
+
+    if (Object.keys(fieldErrors).length > 0) {
+      return res.status(400).json({
+        error: 'Please fix the highlighted fields.',
+        fieldErrors
+      });
+    }
+
+    const ev = await getEventWithCounts(eventId);
+    if (!ev || ev.status !== 'Published') {
+      return res.status(404).json({ error: 'Event not found or unavailable.' });
+    }
+
+    if (ev.is_ended) {
+      return res.status(400).json({ error: 'This event has already ended.' });
+    }
+
+    if (ev.is_full) {
+      return res.status(409).json({ error: 'This event is full.' });
+    }
+
+    const [existing] = await pool.query(
+      `SELECT id, status FROM registrations
+       WHERE event_id = ? AND LOWER(email) = ?
+       LIMIT 1`,
+      [eventId, email]
+    );
+
+    if (existing.length > 0 && existing[0].status !== 'Cancelled') {
+      return res.status(409).json({
+        error: 'This email is already registered for this event.',
+        fieldErrors: { email: 'This email is already registered for this event.' }
+      });
+    }
+
+    const prefix = ev.title
+      .split(/\s+/)
+      .map((w) => w[0] || '')
+      .join('');
+
+    let ticketCode = '';
+    for (let attempt = 0; attempt < 10; attempt += 1) {
+      const candidate = generateTicketCode(prefix);
+      const [dupCode] = await pool.query(
+        'SELECT id FROM registrations WHERE ticket_code = ? LIMIT 1',
+        [candidate]
+      );
+      if (dupCode.length === 0) {
+        ticketCode = candidate;
+        break;
+      }
+    }
+
+    if (!ticketCode) {
+      return res.status(500).json({ error: 'Could not generate a unique ticket code. Please try again.' });
+    }
+
+    const [result] = await pool.query(
+      `INSERT INTO registrations (event_id, full_name, email, mobile, ticket_code, status)
+       VALUES (?, ?, ?, ?, ?, 'Confirmed')`,
+      [eventId, fullName, email, mobile, ticketCode]
+    );
+
+    const qrDataUrl = await QRCode.toDataURL(ticketCode, {
+      width: 240,
+      margin: 2,
+      errorCorrectionLevel: 'M'
+    });
+
+    sendTicketPassEmail({
+      to: email,
+      fullName,
+      ticketCode,
+      qrDataUrl,
+      eventTitle: ev.title,
+      dateLabel: ev.date_label,
+      startTimeLabel: ev.start_time_label,
+      endTimeLabel: ev.end_time_label,
+      venue: ev.venue
+    }).catch((mailErr) => {
+      console.error('Failed to send registration email:', mailErr);
+    });
+
+    return res.status(201).json({
+      registration: {
+        id: result.insertId,
+        full_name: fullName,
+        email,
+        mobile,
+        ticket_code: ticketCode,
+        status: 'Confirmed',
+        qr_data_url: qrDataUrl,
+        event: {
+          id: ev.id,
+          title: ev.title,
+          venue: ev.venue,
+          date_label: ev.date_label,
+          start_time_label: ev.start_time_label,
+          end_time_label: ev.end_time_label
+        }
+      }
+    });
+  } catch (err) {
+    if (err && err.code === 'ER_DUP_ENTRY') {
+      return res.status(409).json({
+        error: 'This email is already registered for this event.',
+        fieldErrors: { email: 'This email is already registered for this event.' }
+      });
+    }
+    console.error('POST /api/events/:id/register error:', err);
+    return res.status(500).json({ error: 'Registration failed. Please try again.' });
+  }
+});
+
+router.get('/tickets/lookup', async (req, res) => {
+  try {
+    const ticketCode = String(req.query.ticket_code || '').trim().toUpperCase();
+    const contact = String(req.query.contact || '').trim().toLowerCase();
+
+    if (!ticketCode || !contact) {
+      return res.status(404).json({ error: 'Ticket not found' });
+    }
+
+    const [rows] = await pool.query(
+      `SELECT
+         r.id,
+         r.full_name,
+         r.email,
+         r.mobile,
+         r.ticket_code,
+         r.status,
+         r.registered_at,
+         r.checked_in_at,
+         e.id AS event_id,
+         e.title AS event_title,
+         e.venue AS event_venue,
+         e.starts_at,
+         e.ends_at
+       FROM registrations r
+       JOIN events e ON e.id = r.event_id
+       WHERE UPPER(r.ticket_code) = ?
+         AND (LOWER(r.email) = ? OR r.mobile = ?)
+       LIMIT 1`,
+      [ticketCode, contact, contact]
+    );
+
+    if (!rows.length) {
+      return res.status(404).json({ error: 'Ticket not found' });
+    }
+
+    const row = rows[0];
+    const qrDataUrl = await QRCode.toDataURL(row.ticket_code, {
+      width: 240,
+      margin: 2,
+      errorCorrectionLevel: 'M'
+    });
+
+    return res.json({
+      ticket: {
+        ticket_code: row.ticket_code,
+        full_name: row.full_name,
+        status: row.status,
+        checked_in_at_label: formatDateTimeManila(row.checked_in_at),
+        qr_data_url: qrDataUrl,
+        event: {
+          id: row.event_id,
+          title: row.event_title,
+          venue: row.event_venue,
+          date_label: formatEventDate(row.starts_at),
+          start_time_label: formatTime12h(row.starts_at),
+          end_time_label: formatTime12h(row.ends_at)
+        }
+      }
+    });
+  } catch (err) {
+    console.error('GET /api/tickets/lookup error:', err);
+    return res.status(500).json({ error: 'Ticket not found' });
+  }
+});
+
+module.exports = router;

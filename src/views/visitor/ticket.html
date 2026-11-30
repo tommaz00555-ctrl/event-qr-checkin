@@ -1,0 +1,438 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Find My Ticket — CubeTech QR Check-in</title>
+  <link rel="stylesheet" href="/css/styles.css" />
+  <style>
+    .page-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-end;
+      gap: 16px;
+      flex-wrap: wrap;
+      padding-bottom: 18px;
+      margin-bottom: 24px;
+      border-bottom: 1px solid var(--line);
+    }
+
+    .ticket-workspace {
+      display: grid;
+      grid-template-columns: minmax(320px, 1fr) minmax(340px, 1.15fr);
+      gap: 22px;
+      align-items: stretch;
+    }
+
+    @media (max-width: 820px) {
+      .ticket-workspace {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    .pass-stage {
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      min-height: 410px;
+    }
+
+    .standby-box {
+      border: 1px dashed var(--line-strong);
+      border-radius: var(--radius);
+      padding: 36px 24px;
+      text-align: center;
+      background: var(--surface-2);
+    }
+
+    .standby-reticle {
+      width: 112px;
+      height: 112px;
+      margin: 0 auto 16px;
+      border: 1px solid var(--line-strong);
+      border-radius: 10px;
+      position: relative;
+      background: #ffffff;
+      display: grid;
+      place-items: center;
+      overflow: hidden;
+    }
+
+    .standby-reticle::after {
+      content: '';
+      position: absolute;
+      left: 0;
+      right: 0;
+      height: 2px;
+      background: var(--ink);
+      animation: laserScan 2.4s ease-in-out infinite;
+    }
+
+    .pass-meta-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+      margin: 16px 0;
+      padding: 12px;
+      border-top: 1px solid var(--line);
+      border-bottom: 1px solid var(--line);
+      text-align: left;
+    }
+
+    .pass-meta-label {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.68rem;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--muted);
+    }
+
+    .pass-meta-val {
+      font-size: 0.86rem;
+      font-weight: 600;
+      color: var(--ink);
+      margin-top: 2px;
+    }
+
+    .recent-wrap {
+      margin-top: 20px;
+      padding-top: 16px;
+      border-top: 1px solid var(--line);
+    }
+
+    .recent-chips {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-top: 8px;
+    }
+
+    .recent-chip {
+      padding: 6px 10px;
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.76rem;
+      background: var(--surface-2);
+      color: var(--ink);
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      cursor: pointer;
+    }
+
+    .recent-chip:hover {
+      background: var(--ink);
+      color: #ffffff;
+      border-color: var(--ink);
+    }
+
+    .help-strip {
+      margin-top: 24px;
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+      gap: 16px;
+    }
+
+    .help-item {
+      padding: 16px 18px;
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      background: #ffffff;
+      box-shadow: var(--shadow-soft);
+      animation: riseIn 0.6s var(--ease-tech) both;
+    }
+  </style>
+</head>
+<body>
+ <header class="topbar">
+  <div class="topbar-inner">
+    <a class="brand" href="/">CubeTech // Events</a>
+    <nav class="nav-links">
+      <a href="/">Events</a>
+      <a href="/ticket">Find Ticket</a>
+    </nav>
+  </div>
+</header>
+
+  <main class="container">
+    <div class="page-head">
+      <div>
+        <h1>Find My Ticket</h1>
+        <p class="meta mono" style="font-size:0.76rem;">PASS RETRIEVAL // VERIFY CODE &amp; CONTACT</p>
+      </div>
+      <span class="badge badge-ok">INSTANT QR PASS</span>
+    </div>
+
+    <div class="ticket-workspace">
+      <!-- Left Column: Lookup Form & Recent Passes -->
+      <section class="card" style="display:flex;flex-direction:column;justify-content:space-between;">
+        <div>
+          <h2 style="margin-bottom:6px;">Retrieve Digital Pass</h2>
+          <p class="meta" style="margin-bottom:16px;">
+            Enter your ticket code along with the email or 11-digit mobile number used during registration.
+          </p>
+
+          <div id="lookup-error"></div>
+
+          <form id="lookup-form" novalidate>
+            <div class="field">
+              <label for="ticket_code">Ticket Code</label>
+              <input
+                id="ticket_code"
+                name="ticket_code"
+                type="text"
+                class="mono"
+                autocapitalize="characters"
+                autocomplete="off"
+                placeholder="e.g., CDM-7K3P9Q"
+                required
+              />
+              <div id="err-ticket_code" class="field-error"></div>
+            </div>
+
+            <div class="field">
+              <label for="contact">Email or Mobile Number</label>
+              <input
+                id="contact"
+                name="contact"
+                type="text"
+                autocomplete="email"
+                placeholder="juan@example.com or 09171234567"
+                required
+              />
+              <div id="err-contact" class="field-error"></div>
+            </div>
+
+            <button id="lookup-btn" type="submit" style="width:100%;">Find Ticket &rarr;</button>
+          </form>
+        </div>
+
+        <div id="recent-section" class="recent-wrap" style="display:none;">
+          <div class="pass-meta-label">Recent Lookups on This Device</div>
+          <div id="recent-chips" class="recent-chips"></div>
+        </div>
+      </section>
+
+      <!-- Right Column: Live Pass Preview Stage -->
+      <section class="card pass-stage" id="ticket-result">
+        <div class="standby-box">
+          <div class="standby-reticle">
+            <span class="mono" style="font-size:0.72rem;font-weight:700;color:var(--muted);">QR // READY</span>
+          </div>
+          <h2 style="margin-bottom:6px;">No Pass Loaded Yet</h2>
+          <p class="meta" style="max-width:340px;margin:0 auto;">
+            Submit your ticket credentials on the left to generate your scannable QR entry pass and PNG download.
+          </p>
+        </div>
+      </section>
+    </div>
+
+    <section class="help-strip" aria-label="Ticket help">
+      <div class="help-item" style="animation-delay:100ms;">
+        <div class="pass-meta-label" style="margin-bottom:4px;">01 // CASE INSENSITIVE</div>
+        <div style="font-weight:600;font-size:0.92rem;">Automatic Code Formatting</div>
+        <p class="meta">Ticket codes are automatically normalized to uppercase when searching.</p>
+      </div>
+      <div class="help-item" style="animation-delay:180ms;">
+        <div class="pass-meta-label" style="margin-bottom:4px;">02 // OFFLINE READY</div>
+        <div style="font-weight:600;font-size:0.92rem;">Save PNG to Your Phone</div>
+        <p class="meta">Download your QR pass image ahead of time for instant scanning at the door.</p>
+      </div>
+      <div class="help-item" style="animation-delay:260ms;">
+        <div class="pass-meta-label" style="margin-bottom:4px;">03 // PRIVACY PROTECTED</div>
+        <div style="font-weight:600;font-size:0.92rem;">Two-Factor Match Required</div>
+        <p class="meta">Both your unique ticket code and registered email/mobile must match to view a pass.</p>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    const RECENT_KEY = 'cubetech_recent_tickets';
+
+    function escapeHtml(value) {
+      return String(value ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    async function syncStaffNav() {
+      try {
+        const res = await fetch('/api/staff/me');
+        const data = await res.json();
+        if (data.authenticated) {
+          document.getElementById('public-nav').innerHTML = `
+            <a href="/">Events</a>
+            <a href="/ticket" class="active">Find Ticket</a>
+            <a href="/staff/checkin">Check-In</a>
+            <a href="/staff/attendees">Attendees</a>
+            <a href="/staff/events">Manage Events</a>
+          `;
+        }
+      } catch (_) {}
+    }
+
+    function getRecentLookups() {
+      try {
+        const raw = localStorage.getItem(RECENT_KEY);
+        const parsed = JSON.parse(raw || '[]');
+        return Array.isArray(parsed) ? parsed : [];
+      } catch (_) {
+        return [];
+      }
+    }
+
+    function saveRecentLookup(ticketCode, contact) {
+      try {
+        const current = getRecentLookups().filter((item) => item.ticket_code !== ticketCode);
+        current.unshift({ ticket_code: ticketCode, contact });
+        localStorage.setItem(RECENT_KEY, JSON.stringify(current.slice(0, 4)));
+        renderRecentLookups();
+      } catch (_) {}
+    }
+
+    function renderRecentLookups() {
+      const items = getRecentLookups();
+      const wrap = document.getElementById('recent-section');
+      const chips = document.getElementById('recent-chips');
+
+      if (!items.length) {
+        wrap.style.display = 'none';
+        return;
+      }
+
+      wrap.style.display = 'block';
+      chips.innerHTML = items
+        .map(
+          (item) =>
+            `<button type="button" class="recent-chip" data-code="${escapeHtml(item.ticket_code)}" data-contact="${escapeHtml(item.contact)}">${escapeHtml(item.ticket_code)}</button>`
+        )
+        .join('');
+    }
+
+    function clearErrors() {
+      document.getElementById('err-ticket_code').textContent = '';
+      document.getElementById('err-contact').textContent = '';
+      document.getElementById('lookup-error').innerHTML = '';
+    }
+
+    function showBannerError(message) {
+      document.getElementById('lookup-error').innerHTML =
+        `<div class="result-box result-invalid" style="margin-bottom:14px;">${escapeHtml(message)}</div>`;
+    }
+
+    async function performLookup(ticketCode, contact) {
+      clearErrors();
+      const resultStage = document.getElementById('ticket-result');
+      const btn = document.getElementById('lookup-btn');
+
+      btn.disabled = true;
+      btn.textContent = 'Searching...';
+
+      try {
+        const params = new URLSearchParams({ ticket_code: ticketCode, contact });
+        const res = await fetch(`/api/tickets/lookup?${params.toString()}`);
+        const data = await res.json();
+
+        if (!res.ok || !data.ticket) {
+          showBannerError(data.error || 'Ticket not found');
+          return;
+        }
+
+        saveRecentLookup(ticketCode, contact);
+
+        const t = data.ticket;
+        const checkedInNote =
+          t.status === 'Checked in' && t.checked_in_at_label
+            ? `<p class="meta mono" style="font-size:0.76rem;margin-top:6px;">CHECKED IN // ${escapeHtml(t.checked_in_at_label)}</p>`
+            : '';
+
+        const statusBadgeClass =
+          t.status === 'Checked in'
+            ? 'badge-ok'
+            : t.status === 'Cancelled'
+              ? 'badge-danger'
+              : 'badge-warn';
+
+        resultStage.innerHTML = `
+          <div style="text-align:center;animation:riseIn 0.45s var(--ease-tech) both;">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px;">
+              <span class="pass-meta-label">VERIFIED ENTRY PASS</span>
+              <span class="badge ${statusBadgeClass}">${escapeHtml(t.status)}</span>
+            </div>
+
+            <h2 style="font-size:1.25rem;margin-bottom:2px;">${escapeHtml(t.event.title)}</h2>
+            <p class="meta">Attendee: <strong style="color:var(--ink);">${escapeHtml(t.full_name)}</strong></p>
+
+            <div class="qr-frame">
+              <img src="${t.qr_data_url}" alt="QR code for ticket ${escapeHtml(t.ticket_code)}" />
+            </div>
+
+            <div class="ticket-code">${escapeHtml(t.ticket_code)}</div>
+            ${checkedInNote}
+
+            <div class="pass-meta-grid">
+              <div>
+                <div class="pass-meta-label">Date</div>
+                <div class="pass-meta-val">${escapeHtml(t.event.date_label)}</div>
+              </div>
+              <div>
+                <div class="pass-meta-label">Time (Cebu)</div>
+                <div class="pass-meta-val">${escapeHtml(t.event.start_time_label)} – ${escapeHtml(t.event.end_time_label)}</div>
+              </div>
+              <div style="grid-column:span 2;">
+                <div class="pass-meta-label">Venue</div>
+                <div class="pass-meta-val">${escapeHtml(t.event.venue)}</div>
+              </div>
+            </div>
+
+            <a
+              class="btn"
+              style="width:100%;"
+              href="${t.qr_data_url}"
+              download="ticket-${escapeHtml(t.ticket_code)}.png"
+            >Download QR Pass (PNG)</a>
+          </div>
+        `;
+      } catch (err) {
+        showBannerError('Network error while looking up ticket. Please try again.');
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'Find Ticket →';
+      }
+    }
+
+    document.getElementById('lookup-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const ticketCode = document.getElementById('ticket_code').value.trim().toUpperCase();
+      const contact = document.getElementById('contact').value.trim();
+
+      let hasError = false;
+      if (!ticketCode) {
+        document.getElementById('err-ticket_code').textContent = 'Ticket code is required.';
+        hasError = true;
+      }
+      if (!contact) {
+        document.getElementById('err-contact').textContent = 'Email or mobile number is required.';
+        hasError = true;
+      }
+      if (hasError) return;
+
+      await performLookup(ticketCode, contact);
+    });
+
+    document.getElementById('recent-chips').addEventListener('click', (e) => {
+      const chip = e.target.closest('button[data-code]');
+      if (!chip) return;
+      const code = chip.getAttribute('data-code');
+      const contact = chip.getAttribute('data-contact');
+      document.getElementById('ticket_code').value = code;
+      document.getElementById('contact').value = contact;
+      performLookup(code, contact);
+    });
+
+    syncStaffNav();
+    renderRecentLookups();
+  </script>
+</body>
+</html>

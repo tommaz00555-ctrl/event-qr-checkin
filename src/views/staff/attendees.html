@@ -1,0 +1,586 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Attendee List — CubeTech QR Check-in</title>
+  <link rel="stylesheet" href="/css/styles.css" />
+  <style>
+    .page-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-end;
+      gap: 16px;
+      flex-wrap: wrap;
+      padding-bottom: 18px;
+      margin-bottom: 24px;
+      border-bottom: 1px solid var(--line);
+    }
+
+    .head-actions {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 14px;
+      margin-bottom: 20px;
+    }
+
+    .kpi-tile {
+      padding: 16px 18px;
+      border-radius: var(--radius);
+      background: #ffffff;
+      border: 1px solid var(--line);
+      box-shadow: var(--shadow-soft);
+      animation: riseIn 0.5s var(--ease-tech) both;
+      transition: transform 0.25s var(--ease-tech), border-color 0.25s ease;
+    }
+
+    .kpi-tile:hover {
+      transform: translateY(-2px);
+      border-color: var(--line-strong);
+    }
+
+    .kpi-label {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.7rem;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--muted);
+    }
+
+    .kpi-val {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 1.35rem;
+      font-weight: 700;
+      color: var(--ink);
+      margin-top: 4px;
+    }
+
+    .filter-toolbar {
+      display: grid;
+      grid-template-columns: minmax(240px, 1fr) minmax(240px, 1.2fr) auto;
+      gap: 14px;
+      align-items: end;
+      margin-bottom: 16px;
+    }
+
+    @media (max-width: 900px) {
+      .filter-toolbar {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    .status-pills {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    .pill-btn {
+      padding: 8px 12px;
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.74rem;
+      background: var(--surface-2);
+      color: var(--muted);
+      border: 1px solid var(--line);
+      border-radius: 6px;
+    }
+
+    .pill-btn:hover:not(:disabled) {
+      background: #ffffff;
+      color: var(--ink);
+      border-color: var(--line-strong);
+      transform: translateY(-1px);
+    }
+
+    .pill-btn.active {
+      background: var(--ink);
+      color: #ffffff;
+      border-color: var(--ink);
+    }
+
+    tbody tr {
+      animation: riseIn 0.35s var(--ease-tech) both;
+      transition: background 0.18s ease;
+    }
+
+    tbody tr:hover td {
+      background: var(--surface-2);
+    }
+
+    .row-btn {
+      padding: 6px 10px;
+      font-size: 0.78rem;
+    }
+
+    .bottom-strip {
+      margin-top: 24px;
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+      gap: 16px;
+    }
+
+    .strip-card {
+      padding: 16px 18px;
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      background: #ffffff;
+      box-shadow: var(--shadow-soft);
+      animation: riseIn 0.6s var(--ease-tech) both;
+    }
+  </style>
+</head>
+<body>
+ <header class="topbar">
+  <div class="topbar-inner">
+    <a class="brand" href="/staff/checkin">CubeTech // Staff Ops</a>
+    <nav class="nav-links">
+      <a href="/staff/checkin">Door Check-In</a>
+      <a href="/staff/attendees">Attendees</a>
+      <a href="/staff/events">Manage Events</a>
+      <a href="#" id="logout-link">Sign Out</a>
+    </nav>
+  </div>
+</header>
+
+  <main class="container">
+    <div class="page-head">
+      <div>
+        <h1>Attendee Roster</h1>
+        <p class="meta mono" style="font-size:0.76rem;">REGISTRATION MANAGEMENT // CHECK-IN &amp; CSV EXPORT</p>
+      </div>
+      <div class="head-actions">
+        <button type="button" id="refresh-btn" class="btn-secondary">Refresh</button>
+        <button type="button" id="export-csv-btn">Export CSV &darr;</button>
+      </div>
+    </div>
+
+    <div id="action-banner"></div>
+
+    <!-- KPI Telemetry Strip -->
+    <section class="kpi-grid" aria-label="Roster statistics">
+      <div class="kpi-tile" style="animation-delay:40ms;">
+        <div class="kpi-label">Registered / Capacity</div>
+        <div id="kpi-registered" class="kpi-val">0 / 0</div>
+      </div>
+      <div class="kpi-tile" style="animation-delay:90ms;">
+        <div class="kpi-label">Checked In</div>
+        <div id="kpi-checked" class="kpi-val">0</div>
+      </div>
+      <div class="kpi-tile" style="animation-delay:140ms;">
+        <div class="kpi-label">Awaiting Arrival</div>
+        <div id="kpi-pending" class="kpi-val">0</div>
+      </div>
+      <div class="kpi-tile" style="animation-delay:190ms;">
+        <div class="kpi-label">Cancelled</div>
+        <div id="kpi-cancelled" class="kpi-val">0</div>
+      </div>
+    </section>
+
+    <!-- Main Roster Card -->
+    <section class="card">
+      <div class="filter-toolbar">
+        <div class="field" style="margin:0;">
+          <label for="event_id">Select Event</label>
+          <select id="event_id"></select>
+        </div>
+
+        <div class="field" style="margin:0;">
+          <label for="search_q">Search Name or Ticket Code</label>
+          <input
+            id="search_q"
+            type="text"
+            placeholder="Search attendee name or code..."
+            autocomplete="off"
+          />
+        </div>
+
+        <div class="field" style="margin:0;">
+          <label>Status Filter</label>
+          <div class="status-pills" id="status-filter-group">
+            <button type="button" class="pill-btn active" data-filter="all">All</button>
+            <button type="button" class="pill-btn" data-filter="checked_in">Checked In</button>
+            <button type="button" class="pill-btn" data-filter="confirmed">Confirmed</button>
+            <button type="button" class="pill-btn" data-filter="cancelled">Cancelled</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Attendee Name</th>
+              <th>Email</th>
+              <th>Mobile</th>
+              <th>Ticket Code</th>
+              <th>Registered At</th>
+              <th>Status</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <tbody id="attendees-tbody">
+            <tr><td colspan="7" class="mono meta">LOADING_ROSTER...</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="bottom-strip" aria-label="Roster controls info">
+      <div class="strip-card" style="animation-delay:120ms;">
+        <div class="kpi-label">01 // MANUAL OVERRIDE</div>
+        <div style="font-weight:600;font-size:0.92rem;margin:3px 0;">Check-In &amp; Undo Controls</div>
+        <p class="meta">Check in attendees manually if their phone battery dies, or undo accidental scans.</p>
+      </div>
+      <div class="strip-card" style="animation-delay:200ms;">
+        <div class="kpi-label">02 // CAPACITY RELEASE</div>
+        <div style="font-weight:600;font-size:0.92rem;margin:3px 0;">Instant Spot Recovery</div>
+        <p class="meta">Cancelling a registration immediately frees up capacity for new attendees.</p>
+      </div>
+      <div class="strip-card" style="animation-delay:280ms;">
+        <div class="kpi-label">03 // CLEAN REPORTS</div>
+        <div style="font-weight:600;font-size:0.92rem;margin:3px 0;">Filtered CSV Export</div>
+        <p class="meta">Download a spreadsheet matching your current event and active status filter.</p>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    const eventSelect = document.getElementById('event_id');
+    const searchInput = document.getElementById('search_q');
+    let latestAttendees = [];
+    let visibleAttendees = [];
+    let latestEventMeta = null;
+    let activeStatusFilter = 'all';
+
+    function escapeHtml(value) {
+      return String(value ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    function showBanner(type, message) {
+      const box = document.getElementById('action-banner');
+      const cls = type === 'error' ? 'result-invalid' : 'result-checked_in';
+      box.innerHTML = `<div class="result-box ${cls}" style="margin-bottom:16px;">${escapeHtml(message)}</div>`;
+    }
+
+    function clearBanner() {
+      document.getElementById('action-banner').innerHTML = '';
+    }
+
+    function renderStatusBadge(attendee) {
+      if (attendee.status === 'Cancelled') {
+        return '<span class="badge badge-danger">Cancelled</span>';
+      }
+      if (attendee.checked_in) {
+        const timeLabel = attendee.checked_in_at_label
+          ? `<div class="meta mono" style="font-size:0.72rem;margin-top:3px;">${escapeHtml(attendee.checked_in_at_label)}</div>`
+          : '';
+        return `<span class="badge badge-ok">Checked in</span>${timeLabel}`;
+      }
+      return `<span class="badge badge-warn">${escapeHtml(attendee.status || 'Confirmed')}</span>`;
+    }
+
+    function renderRowActions(attendee) {
+      if (attendee.status === 'Cancelled') {
+        return '<span class="meta mono">—</span>';
+      }
+
+      const checkBtn = attendee.checked_in
+        ? `<button type="button" class="btn-secondary row-btn" data-action="uncheck" data-id="${Number(attendee.id)}">Undo</button>`
+        : `<button type="button" class="row-btn" data-action="checkin" data-id="${Number(attendee.id)}">Check In</button>`;
+
+      const cancelBtn = `<button type="button" class="btn-secondary row-btn" data-action="cancel" data-id="${Number(attendee.id)}">Cancel</button>`;
+
+      return `<div style="display:flex;gap:6px;flex-wrap:wrap;">${checkBtn}${cancelBtn}</div>`;
+    }
+
+    function updateKpis() {
+      const cap = Number(latestEventMeta?.capacity || 0);
+      const reg = Number(latestEventMeta?.registered_count || 0);
+      const checked = Number(latestEventMeta?.checked_in_count || 0);
+      const pending = Math.max(0, reg - checked);
+      const cancelled = latestAttendees.filter((a) => a.status === 'Cancelled').length;
+
+      document.getElementById('kpi-registered').textContent = `${reg} / ${cap}`;
+      document.getElementById('kpi-checked').textContent = String(checked);
+      document.getElementById('kpi-pending').textContent = String(pending);
+      document.getElementById('kpi-cancelled').textContent = String(cancelled);
+    }
+
+    function applyStatusFilterAndRender() {
+      const tbody = document.getElementById('attendees-tbody');
+
+      visibleAttendees = latestAttendees.filter((a) => {
+        if (activeStatusFilter === 'checked_in') return Boolean(a.checked_in) && a.status !== 'Cancelled';
+        if (activeStatusFilter === 'confirmed') return !a.checked_in && a.status !== 'Cancelled';
+        if (activeStatusFilter === 'cancelled') return a.status === 'Cancelled';
+        return true;
+      });
+
+      if (!visibleAttendees.length) {
+        tbody.innerHTML = '<tr><td colspan="7" class="meta">No matching registrations found.</td></tr>';
+        return;
+      }
+
+      tbody.innerHTML = visibleAttendees
+        .map(
+          (a, idx) => `
+            <tr style="animation-delay:${Math.min(idx * 30, 300)}ms;">
+              <td><strong>${escapeHtml(a.full_name)}</strong></td>
+              <td>${escapeHtml(a.email)}</td>
+              <td class="mono" style="font-size:0.84rem;">${escapeHtml(a.mobile)}</td>
+              <td><span class="mono" style="font-weight:700;">${escapeHtml(a.ticket_code)}</span></td>
+              <td class="meta">${escapeHtml(a.registered_at_label)}</td>
+              <td>${renderStatusBadge(a)}</td>
+              <td>${renderRowActions(a)}</td>
+            </tr>
+          `
+        )
+        .join('');
+    }
+
+    function csvCell(val) {
+      const str = String(val ?? '').replace(/"/g, '""');
+      return `"${str}"`;
+    }
+
+    function exportCsv() {
+      const rowsToExport = visibleAttendees.length ? visibleAttendees : latestAttendees;
+      if (!rowsToExport.length) {
+        showBanner('error', 'No attendees available to export.');
+        return;
+      }
+
+      const headers = ['Name', 'Email', 'Mobile', 'Ticket Code', 'Registered At', 'Status', 'Checked In At'];
+      const rows = rowsToExport.map((a) =>
+        [
+          csvCell(a.full_name),
+          csvCell(a.email),
+          csvCell(a.mobile),
+          csvCell(a.ticket_code),
+          csvCell(a.registered_at_label),
+          csvCell(a.checked_in ? 'Checked in' : a.status),
+          csvCell(a.checked_in_at_label || '')
+        ].join(',')
+      );
+
+      const csvContent = [headers.map(csvCell).join(','), ...rows].join('\n');
+      const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      const titleSlug = String(latestEventMeta?.title || 'attendees')
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-|-$/g, '') || 'event';
+
+      link.href = url;
+      link.download = `${titleSlug}-attendees.csv`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+    }
+
+    async function loadEvents() {
+      const tbody = document.getElementById('attendees-tbody');
+      try {
+        const res = await fetch('/api/staff/events');
+        if (res.status === 401) {
+          window.location.href = '/staff/login';
+          return;
+        }
+        const data = await res.json();
+        if (!res.ok) {
+          throw new Error(data.error || 'Failed to load events.');
+        }
+
+        const events = Array.isArray(data.events) ? data.events : [];
+        if (!events.length) {
+          eventSelect.innerHTML = '<option value="">No events available</option>';
+          tbody.innerHTML = '<tr><td colspan="7" class="meta">No events found.</td></tr>';
+          return;
+        }
+
+        eventSelect.innerHTML = events
+          .map((ev) => `<option value="${Number(ev.id)}">${escapeHtml(ev.title)}</option>`)
+          .join('');
+
+        await loadAttendees();
+      } catch (err) {
+        tbody.innerHTML = `<tr><td colspan="7" class="meta">${escapeHtml(err.message || 'Failed to load events.')}</td></tr>`;
+      }
+    }
+
+    async function loadAttendees() {
+      const eventId = eventSelect.value;
+      const q = searchInput.value.trim();
+      const tbody = document.getElementById('attendees-tbody');
+
+      if (!eventId) {
+        tbody.innerHTML = '<tr><td colspan="7" class="meta">Select an event to view attendees.</td></tr>';
+        return;
+      }
+
+      try {
+        const params = new URLSearchParams(q ? { q } : {});
+        const queryString = params.toString();
+        const url = `/api/staff/events/${encodeURIComponent(eventId)}/attendees${queryString ? `?${queryString}` : ''}`;
+
+        const res = await fetch(url);
+        if (res.status === 401) {
+          window.location.href = '/staff/login';
+          return;
+        }
+
+        const data = await res.json();
+        if (!res.ok || !data.event) {
+          throw new Error(data.error || 'Failed to load attendees.');
+        }
+
+        latestEventMeta = data.event;
+        latestAttendees = Array.isArray(data.attendees) ? data.attendees : [];
+
+        updateKpis();
+        applyStatusFilterAndRender();
+      } catch (err) {
+        tbody.innerHTML = `<tr><td colspan="7" class="meta">${escapeHtml(err.message || 'Unable to load attendees.')}</td></tr>`;
+      }
+    }
+
+    async function enforceStaffSession() {
+  try {
+    const res = await fetch('/api/staff/session', {
+      cache: 'no-store',
+      credentials: 'same-origin'
+    });
+    if (!res.ok) {
+      window.location.replace('/staff/login');
+    }
+  } catch (_) {
+    window.location.replace('/staff/login');
+  }
+}
+
+// Re-check when navigating back via browser history or bfcache
+window.addEventListener('pageshow', (event) => {
+  if (event.persisted) {
+    enforceStaffSession();
+  }
+});
+
+// Block Backspace navigation outside editable inputs/selects/textareas
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Backspace') {
+    const el = e.target;
+    const isEditable =
+      el &&
+      (el.tagName === 'INPUT' ||
+        el.tagName === 'TEXTAREA' ||
+        el.tagName === 'SELECT' ||
+        el.isContentEditable);
+
+    if (!isEditable) {
+      e.preventDefault();
+      enforceStaffSession();
+    }
+  }
+});
+
+    document.getElementById('status-filter-group').addEventListener('click', (e) => {
+      const pill = e.target.closest('button[data-filter]');
+      if (!pill) return;
+
+      document.querySelectorAll('#status-filter-group .pill-btn').forEach((b) => b.classList.remove('active'));
+      pill.classList.add('active');
+      activeStatusFilter = pill.getAttribute('data-filter') || 'all';
+      applyStatusFilterAndRender();
+    });
+
+    document.getElementById('attendees-tbody').addEventListener('click', async (e) => {
+      const btn = e.target.closest('button[data-action]');
+      if (!btn) return;
+
+      clearBanner();
+      const action = btn.getAttribute('data-action');
+      const regId = btn.getAttribute('data-id');
+
+      if (action === 'cancel' && !window.confirm('Cancel this registration and free up the event spot?')) {
+        return;
+      }
+
+      btn.disabled = true;
+
+      try {
+        let res;
+        if (action === 'checkin' || action === 'uncheck') {
+          res = await fetch(`/api/staff/registrations/${encodeURIComponent(regId)}/checkin`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ checked_in: action === 'checkin' })
+          });
+        } else if (action === 'cancel') {
+          res = await fetch(`/api/staff/registrations/${encodeURIComponent(regId)}/cancel`, {
+            method: 'PATCH'
+          });
+        }
+
+        if (res.status === 401) {
+          window.location.href = '/staff/login';
+          return;
+        }
+
+        const data = await res.json();
+        if (!res.ok) {
+          showBanner('error', data.error || 'Action failed.');
+        } else {
+          showBanner('ok', action === 'cancel' ? 'Registration cancelled.' : 'Attendee status updated.');
+        }
+
+        await loadAttendees();
+      } catch (err) {
+        showBanner('error', 'Network error while updating registration.');
+        btn.disabled = false;
+      }
+    });
+
+    document.getElementById('logout-link').addEventListener('click', async (e) => {
+  e.preventDefault();
+  if (typeof stopScanner === 'function') {
+    await stopScanner();
+  }
+  await fetch('/api/staff/logout', { method: 'POST', credentials: 'same-origin' });
+  window.location.replace('/staff/login');
+});
+
+    document.getElementById('export-csv-btn').addEventListener('click', exportCsv);
+    document.getElementById('refresh-btn').addEventListener('click', () => {
+      clearBanner();
+      loadAttendees();
+    });
+    eventSelect.addEventListener('change', () => {
+      clearBanner();
+      loadAttendees();
+    });
+    searchInput.addEventListener('input', loadAttendees);
+
+    document.getElementById('logout-link').addEventListener('click', async (e) => {
+      e.preventDefault();
+      await fetch('/api/staff/logout', { method: 'POST' });
+      window.location.href = '/staff/login';
+    });
+
+    loadEvents();
+  </script>
+</body>
+</html>

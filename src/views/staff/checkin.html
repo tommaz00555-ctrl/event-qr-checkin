@@ -1,0 +1,818 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Door Check-In — CubeTech QR Check-in</title>
+  <link rel="stylesheet" href="/css/styles.css" />
+  <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+  <style>
+    .page-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-end;
+      gap: 16px;
+      flex-wrap: wrap;
+      padding-bottom: 18px;
+      margin-bottom: 24px;
+      border-bottom: 1px solid var(--line);
+    }
+
+    .checkin-workspace {
+      display: grid;
+      grid-template-columns: minmax(340px, 1.15fr) minmax(320px, 1fr);
+      gap: 22px;
+      align-items: stretch;
+    }
+
+    @media (max-width: 860px) {
+      .checkin-workspace {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    .scanner-viewport {
+      position: relative;
+      margin-top: 12px;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      background: var(--surface-2);
+      min-height: 220px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+    }
+
+    .scanner-viewport.is-live {
+      border-color: var(--ink);
+      background: #09090b;
+    }
+
+    .scanner-viewport.is-live::after {
+      content: '';
+      position: absolute;
+      left: 0;
+      right: 0;
+      height: 2px;
+      background: #ffffff;
+      box-shadow: 0 0 12px rgba(255, 255, 255, 0.9);
+      animation: laserScan 2.2s ease-in-out infinite;
+      pointer-events: none;
+      z-index: 5;
+    }
+
+    .scanner-placeholder {
+      text-align: center;
+      padding: 28px 20px;
+    }
+
+    .scanner-reticle {
+      width: 64px;
+      height: 64px;
+      margin: 0 auto 12px;
+      border: 1px dashed var(--line-strong);
+      border-radius: 8px;
+      background: #ffffff;
+      display: grid;
+      place-items: center;
+      position: relative;
+      overflow: hidden;
+    }
+
+    .scanner-reticle::after {
+      content: '';
+      position: absolute;
+      left: 0;
+      right: 0;
+      height: 2px;
+      background: var(--ink);
+      animation: laserScan 2.4s ease-in-out infinite;
+    }
+
+    #qr-reader {
+      width: 100%;
+    }
+
+    #qr-reader video {
+      border-radius: 8px;
+    }
+
+    .telemetry-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 10px;
+      margin-bottom: 14px;
+    }
+
+    @media (max-width: 520px) {
+      .telemetry-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    .telemetry-tile {
+      padding: 12px 14px;
+      border-radius: 8px;
+      background: var(--surface-2);
+      border: 1px solid var(--line);
+    }
+
+    .telemetry-label {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.68rem;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--muted);
+    }
+
+    .telemetry-val {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 1.15rem;
+      font-weight: 700;
+      color: var(--ink);
+      margin-top: 4px;
+    }
+
+    .scan-feed {
+      display: grid;
+      gap: 8px;
+      margin-top: 10px;
+      max-height: 235px;
+      overflow-y: auto;
+    }
+
+    .feed-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      padding: 10px 12px;
+      border-radius: 8px;
+      background: var(--surface-2);
+      border: 1px solid var(--line);
+      font-size: 0.84rem;
+      animation: riseIn 0.35s var(--ease-tech) both;
+    }
+
+    .walkin-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 12px;
+      align-items: end;
+    }
+
+    .bottom-strip {
+      margin-top: 24px;
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+      gap: 16px;
+    }
+
+    .strip-card {
+      padding: 16px 18px;
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      background: #ffffff;
+      box-shadow: var(--shadow-soft);
+      animation: riseIn 0.6s var(--ease-tech) both;
+    }
+  </style>
+</head>
+<body>
+ <header class="topbar">
+  <div class="topbar-inner">
+    <a class="brand" href="/staff/checkin">CubeTech // Staff Ops</a>
+    <nav class="nav-links">
+      <a href="/staff/checkin">Door Check-In</a>
+      <a href="/staff/attendees">Attendees</a>
+      <a href="/staff/events">Manage Events</a>
+      <a href="#" id="logout-link">Sign Out</a>
+    </nav>
+  </div>
+</header>
+
+  <main class="container">
+    <div class="page-head">
+      <div>
+        <h1>Door Check-In Console</h1>
+        <p class="meta mono" style="font-size:0.76rem;">TERMINAL // LIVE QR, CODE VERIFICATION &amp; WALK-IN ENTRY</p>
+      </div>
+      <span id="terminal-status" class="badge badge-ok">TERMINAL READY</span>
+    </div>
+
+    <div class="checkin-workspace">
+      <!-- Left Column: Event Selection, Camera & Manual Input -->
+      <section class="card" style="display:flex;flex-direction:column;justify-content:space-between;">
+        <div>
+          <div class="field">
+            <label for="event_id">Active Event Gate</label>
+            <select id="event_id" name="event_id" required></select>
+          </div>
+
+          <div style="margin:16px 0;">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+              <span class="telemetry-label">OPTICAL QR SCANNER</span>
+              <div style="display:flex;gap:8px;align-items:center;">
+                <button type="button" id="start-scan-btn" class="btn-secondary" style="padding:7px 12px;font-size:0.8rem;">
+                  Start Camera
+                </button>
+                <button type="button" id="stop-scan-btn" class="btn-secondary" style="display:none;padding:7px 12px;font-size:0.8rem;">
+                  Stop Camera
+                </button>
+              </div>
+            </div>
+
+            <div id="scanner-viewport" class="scanner-viewport">
+              <div id="scanner-placeholder" class="scanner-placeholder">
+                <div class="scanner-reticle">
+                  <span class="mono" style="font-size:0.65rem;font-weight:700;color:var(--muted);">QR</span>
+                </div>
+                <div style="font-weight:600;font-size:0.9rem;">Camera Standby</div>
+                <p id="scan-status" class="meta" style="font-size:0.82rem;margin-top:4px;">
+                  Click "Start Camera" to scan attendee passes or use manual entry below.
+                </p>
+              </div>
+              <div id="qr-reader" style="display:none;"></div>
+            </div>
+          </div>
+
+          <form id="checkin-form" novalidate style="margin-top:16px;padding-top:16px;border-top:1px solid var(--line);">
+            <div class="field">
+              <label for="ticket_code">Ticket Code (Manual / USB Barcode Scanner)</label>
+              <div style="display:flex;gap:8px;">
+                <input
+                  id="ticket_code"
+                  name="ticket_code"
+                  type="text"
+                  class="mono"
+                  autocapitalize="characters"
+                  autocomplete="off"
+                  placeholder="e.g., CDM-7K3P9Q"
+                  required
+                />
+                <button id="checkin-btn" type="submit" style="white-space:nowrap;">Check In &rarr;</button>
+              </div>
+            </div>
+          </form>
+        </div>
+
+        <div id="checkin-result"></div>
+      </section>
+
+      <!-- Right Column: Live Event Telemetry & Recent Scan Feed -->
+      <section class="card" style="display:flex;flex-direction:column;justify-content:space-between;">
+        <div>
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:12px;">
+            <span class="telemetry-label">GATE TELEMETRY</span>
+            <span id="event-venue-tag" class="meta mono" style="font-size:0.74rem;">—</span>
+          </div>
+
+          <div class="telemetry-grid">
+            <div class="telemetry-tile">
+              <div class="telemetry-label">Checked In</div>
+              <div id="stat-checked" class="telemetry-val">0</div>
+            </div>
+            <div class="telemetry-tile">
+              <div class="telemetry-label">Roster / Cap</div>
+              <div id="stat-registered" class="telemetry-val">0 / 0</div>
+            </div>
+            <div class="telemetry-tile">
+              <div class="telemetry-label">Spots Open</div>
+              <div id="stat-remaining" class="telemetry-val">0</div>
+            </div>
+          </div>
+
+          <div class="meter-track" style="margin-bottom:16px;">
+            <div id="gate-meter" class="meter-fill" style="transform:scaleX(0);"></div>
+          </div>
+
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-top:8px;">
+            <span class="telemetry-label">SESSION SCAN LOG</span>
+            <button type="button" id="clear-log-btn" class="btn-secondary" style="padding:4px 9px;font-size:0.72rem;">
+              Clear Log
+            </button>
+          </div>
+
+          <div id="scan-feed" class="scan-feed">
+            <div class="feed-row" style="justify-content:center;color:var(--muted);">
+              No scans recorded in this session yet.
+            </div>
+          </div>
+        </div>
+
+        <div style="margin-top:16px;padding-top:12px;border-top:1px solid var(--line);display:flex;justify-content:space-between;align-items:center;">
+          <span class="meta mono" style="font-size:0.74rem;">COOLDOWN // 3.0S DUPLICATE GUARD</span>
+          <a href="/staff/attendees" class="btn-secondary" style="padding:6px 11px;font-size:0.78rem;">
+            Full Roster &rarr;
+          </a>
+        </div>
+      </section>
+    </div>
+
+    <!-- Level 3: Walk-In Door Registration -->
+    <section class="card" style="margin-top:22px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px;">
+        <div>
+          <span class="telemetry-label">ON-SITE ENTRY // LEVEL 3</span>
+          <h2 style="margin-top:2px;">Walk-In Door Registration</h2>
+        </div>
+        <span class="badge badge-warn">INSTANT QR + AUTO CHECK-IN</span>
+      </div>
+
+      <div id="walkin-banner"></div>
+
+      <form id="walkin-form" class="walkin-grid" novalidate>
+        <div class="field" style="margin:0;">
+          <label for="walkin_name">Full Name</label>
+          <input id="walkin_name" type="text" placeholder="Maria Santos" required />
+        </div>
+        <div class="field" style="margin:0;">
+          <label for="walkin_email">Email Address</label>
+          <input id="walkin_email" type="email" placeholder="maria@example.com" required />
+        </div>
+        <div class="field" style="margin:0;">
+          <label for="walkin_mobile">Mobile (09XXXXXXXXX)</label>
+          <input id="walkin_mobile" type="tel" class="mono" placeholder="09181234567" required />
+        </div>
+        <div style="display:flex;flex-direction:column;gap:8px;">
+          <label style="display:flex;align-items:center;gap:6px;font-size:0.8rem;color:var(--muted);cursor:pointer;">
+            <input id="walkin_immediate" type="checkbox" checked style="width:auto;" />
+            <span>Check in immediately</span>
+          </label>
+          <button id="walkin-btn" type="submit">Register Walk-In &rarr;</button>
+        </div>
+      </form>
+    </section>
+
+    <section class="bottom-strip" aria-label="Scanner guidelines">
+      <div class="strip-card" style="animation-delay:100ms;">
+        <div class="telemetry-label">01 // INSTANT VERIFICATION</div>
+        <div style="font-weight:600;font-size:0.92rem;margin:3px 0;">Valid Pass Entry</div>
+        <p class="meta">Confirmed tickets switch to Checked In with an exact Cebu timestamp.</p>
+      </div>
+      <div class="strip-card" style="animation-delay:180ms;">
+        <div class="telemetry-label">02 // RE-ENTRY GUARD</div>
+        <div style="font-weight:600;font-size:0.92rem;margin:3px 0;">Duplicate Pass Alert</div>
+        <p class="meta">Previously scanned tickets flag Already Checked In with the original entry time.</p>
+      </div>
+      <div class="strip-card" style="animation-delay:260ms;">
+        <div class="telemetry-label">03 // ON-SITE WALK-INS</div>
+        <div style="font-weight:600;font-size:0.92rem;margin:3px 0;">Direct Gate Issuance</div>
+        <p class="meta">Register unregistered guests at the door with instant QR pass download and check-in.</p>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    let html5QrCode = null;
+    let isScanning = false;
+    let isSubmitting = false;
+    let lastScannedCode = '';
+    let lastScannedAt = 0;
+    let staffEvents = [];
+    const sessionScans = [];
+
+    function escapeHtml(value) {
+      return String(value ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    function playBeep(type) {
+      try {
+        const ctx = new (window.AudioContext || window.webkitAudioContext)();
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.frequency.value = type === 'checked_in' ? 880 : type === 'already' ? 520 : 240;
+        gain.gain.value = 0.08;
+        osc.start();
+        osc.stop(ctx.currentTime + 0.14);
+      } catch (_) {}
+    }
+
+    function renderScanFeed() {
+      const feed = document.getElementById('scan-feed');
+      if (!sessionScans.length) {
+        feed.innerHTML = `
+          <div class="feed-row" style="justify-content:center;color:var(--muted);">
+            No scans recorded in this session yet.
+          </div>
+        `;
+        return;
+      }
+
+      feed.innerHTML = sessionScans
+        .map((item) => {
+          const badgeCls =
+            item.result_type === 'checked_in'
+              ? 'badge-ok'
+              : item.result_type === 'already'
+                ? 'badge-warn'
+                : 'badge-danger';
+          return `
+            <div class="feed-row">
+              <div>
+                <strong class="mono">${escapeHtml(item.code)}</strong>
+                <div class="meta" style="font-size:0.78rem;margin:0;">${escapeHtml(item.detail)}</div>
+              </div>
+              <div style="text-align:right;">
+                <span class="badge ${badgeCls}">${escapeHtml(item.badge)}</span>
+                <div class="meta mono" style="font-size:0.68rem;margin:3px 0 0;">${escapeHtml(item.time)}</div>
+              </div>
+            </div>
+          `;
+        })
+        .join('');
+    }
+
+    function recordScan(code, payload) {
+      const nowTime = new Date().toLocaleTimeString('en-US', {
+        hour: 'numeric',
+        minute: '2-digit',
+        second: '2-digit'
+      });
+      sessionScans.unshift({
+        code,
+        result_type: payload.result_type || 'invalid',
+        badge: payload.badge || 'Invalid',
+        detail: payload.message || payload.error || 'Verification complete',
+        time: nowTime
+      });
+      if (sessionScans.length > 15) sessionScans.pop();
+      renderScanFeed();
+    }
+
+    function renderResult(payload) {
+      const box = document.getElementById('checkin-result');
+      const resultType = payload.result_type;
+
+      let cssClass = 'result-invalid';
+      let defaultBadge = 'Invalid ticket';
+      let defaultMessage = 'Invalid ticket — please check the code and selected event.';
+
+      if (resultType === 'checked_in') {
+        cssClass = 'result-checked_in';
+        defaultBadge = 'Checked in';
+        defaultMessage = 'Checked in.';
+      } else if (resultType === 'already') {
+        cssClass = 'result-already';
+        defaultBadge = 'Already checked in';
+        defaultMessage = 'Already checked in.';
+      }
+
+      playBeep(resultType);
+
+      const badgeText = escapeHtml(payload.badge || defaultBadge);
+      const messageText = escapeHtml(payload.message || payload.error || defaultMessage);
+
+      box.innerHTML = `
+        <div class="result-box ${cssClass}" role="status" aria-live="polite">
+          <strong>${badgeText}</strong> — ${messageText}
+        </div>
+      `;
+    }
+
+    async function refreshEventTelemetry() {
+      const eventId = document.getElementById('event_id').value;
+      if (!eventId) return;
+
+      try {
+        const res = await fetch(`/api/staff/events/${encodeURIComponent(eventId)}/attendees`);
+        if (!res.ok) return;
+        const data = await res.json();
+        if (data.event) {
+          const checked = Number(data.event.checked_in_count || 0);
+          const reg = Number(data.event.registered_count || 0);
+          const cap = Math.max(1, Number(data.event.capacity || 1));
+          const remaining = Math.max(0, cap - reg);
+          const ratio = Math.min(1, Math.max(0, checked / cap));
+
+          document.getElementById('stat-checked').textContent = String(checked);
+          document.getElementById('stat-registered').textContent = `${reg} / ${cap}`;
+          document.getElementById('stat-remaining').textContent = String(remaining);
+
+          const meter = document.getElementById('gate-meter');
+          meter.className = `meter-fill ${remaining === 0 ? 'full' : ''}`;
+          meter.style.transform = `scaleX(${ratio})`;
+        }
+      } catch (_) {}
+    }
+
+    async function submitCheckIn(rawCode) {
+      const event_id = document.getElementById('event_id').value;
+      const ticketInput = document.getElementById('ticket_code');
+      const btn = document.getElementById('checkin-btn');
+      const ticket_code = String(rawCode || '').trim().toUpperCase();
+
+      if (!event_id || !ticket_code) {
+        renderResult({
+          result_type: 'invalid',
+          badge: 'Invalid ticket',
+          message: 'Please select an event and enter a ticket code.'
+        });
+        return;
+      }
+
+      if (isSubmitting) return;
+      isSubmitting = true;
+      btn.disabled = true;
+      btn.textContent = 'Checking...';
+
+      try {
+        const res = await fetch('/api/staff/checkin', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ event_id, ticket_code })
+        });
+
+        if (res.status === 401) {
+          window.location.href = '/staff/login';
+          return;
+        }
+
+        const data = await res.json();
+        renderResult(data);
+        recordScan(ticket_code, data);
+        await refreshEventTelemetry();
+      } catch (err) {
+        renderResult({
+          result_type: 'invalid',
+          badge: 'Error',
+          message: 'Network error during check-in. Please try again.'
+        });
+      } finally {
+        isSubmitting = false;
+        btn.disabled = false;
+        btn.textContent = 'Check In →';
+        ticketInput.value = '';
+        if (!isScanning) ticketInput.focus();
+      }
+    }
+
+    
+
+    async function startScanner() {
+      const viewport = document.getElementById('scanner-viewport');
+      const placeholder = document.getElementById('scanner-placeholder');
+      const readerEl = document.getElementById('qr-reader');
+      const startBtn = document.getElementById('start-scan-btn');
+      const stopBtn = document.getElementById('stop-scan-btn');
+      const statusEl = document.getElementById('scan-status');
+
+      if (!window.Html5Qrcode) {
+        statusEl.textContent = 'Camera scanner library unavailable offline. Use manual code entry.';
+        return;
+      }
+
+      try {
+        placeholder.style.display = 'none';
+        readerEl.style.display = 'block';
+        viewport.classList.add('is-live');
+
+        if (!html5QrCode) {
+          html5QrCode = new Html5Qrcode('qr-reader');
+        }
+
+        await html5QrCode.start(
+          { facingMode: 'environment' },
+          { fps: 10, qrbox: { width: 220, height: 220 } },
+          async (decodedText) => {
+            const code = String(decodedText || '').trim().toUpperCase();
+            const now = Date.now();
+            if (!code || (code === lastScannedCode && now - lastScannedAt < 3000)) {
+              return;
+            }
+            lastScannedCode = code;
+            lastScannedAt = now;
+            await submitCheckIn(code);
+          },
+          () => {}
+        );
+
+        isScanning = true;
+        startBtn.style.display = 'none';
+        stopBtn.style.display = 'inline-flex';
+        document.getElementById('terminal-status').textContent = 'CAMERA LIVE';
+      } catch (err) {
+        viewport.classList.remove('is-live');
+        readerEl.style.display = 'none';
+        placeholder.style.display = 'block';
+        statusEl.textContent = 'Could not access camera (check browser permissions or HTTPS/localhost).';
+      }
+    }
+
+    async function stopScanner() {
+      const viewport = document.getElementById('scanner-viewport');
+      const placeholder = document.getElementById('scanner-placeholder');
+      const readerEl = document.getElementById('qr-reader');
+      const startBtn = document.getElementById('start-scan-btn');
+      const stopBtn = document.getElementById('stop-scan-btn');
+
+      if (html5QrCode && isScanning) {
+        try {
+          await html5QrCode.stop();
+        } catch (_) {}
+      }
+
+      isScanning = false;
+      viewport.classList.remove('is-live');
+      readerEl.style.display = 'none';
+      placeholder.style.display = 'block';
+      startBtn.style.display = 'inline-flex';
+      stopBtn.style.display = 'none';
+      document.getElementById('terminal-status').textContent = 'TERMINAL READY';
+    }
+
+    function updateSelectedEventMeta() {
+      const id = Number(document.getElementById('event_id').value);
+      const ev = staffEvents.find((item) => Number(item.id) === id);
+      document.getElementById('event-venue-tag').textContent = ev ? ev.venue : '—';
+      refreshEventTelemetry();
+    }
+
+    async function enforceStaffSession() {
+  try {
+    const res = await fetch('/api/staff/session', {
+      cache: 'no-store',
+      credentials: 'same-origin'
+    });
+    if (!res.ok) {
+      window.location.replace('/staff/login');
+    }
+  } catch (_) {
+    window.location.replace('/staff/login');
+  }
+}
+
+// Re-check when navigating back via browser history or bfcache
+window.addEventListener('pageshow', (event) => {
+  if (event.persisted) {
+    enforceStaffSession();
+  }
+});
+
+// Block Backspace navigation outside editable inputs/selects/textareas
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Backspace') {
+    const el = e.target;
+    const isEditable =
+      el &&
+      (el.tagName === 'INPUT' ||
+        el.tagName === 'TEXTAREA' ||
+        el.tagName === 'SELECT' ||
+        el.isContentEditable);
+
+    if (!isEditable) {
+      e.preventDefault();
+      enforceStaffSession();
+    }
+  }
+});
+
+    async function loadEvents() {
+      const sel = document.getElementById('event_id');
+      try {
+        const res = await fetch('/api/staff/events');
+        if (res.status === 401) {
+          window.location.href = '/staff/login';
+          return;
+        }
+        const data = await res.json();
+        staffEvents = Array.isArray(data.events) ? data.events : [];
+
+        if (!staffEvents.length) {
+          sel.innerHTML = '<option value="">No events available</option>';
+          return;
+        }
+
+        sel.innerHTML = staffEvents
+          .map(
+            (ev) =>
+              `<option value="${Number(ev.id)}">${escapeHtml(ev.title)} (${escapeHtml(ev.date_label)})</option>`
+          )
+          .join('');
+
+        updateSelectedEventMeta();
+      } catch (err) {
+        renderResult({
+          result_type: 'invalid',
+          badge: 'Error',
+          message: 'Unable to load events for check-in.'
+        });
+      }
+    }
+
+    document.getElementById('logout-link').addEventListener('click', async (e) => {
+  e.preventDefault();
+  if (typeof stopScanner === 'function') {
+    await stopScanner();
+  }
+  await fetch('/api/staff/logout', { method: 'POST', credentials: 'same-origin' });
+  window.location.replace('/staff/login');
+});
+
+    document.getElementById('event_id').addEventListener('change', updateSelectedEventMeta);
+    document.getElementById('start-scan-btn').addEventListener('click', startScanner);
+    document.getElementById('stop-scan-btn').addEventListener('click', stopScanner);
+
+    document.getElementById('clear-log-btn').addEventListener('click', () => {
+      sessionScans.length = 0;
+      renderScanFeed();
+    });
+
+    document.getElementById('checkin-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      await submitCheckIn(document.getElementById('ticket_code').value);
+    });
+
+    document.getElementById('walkin-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const banner = document.getElementById('walkin-banner');
+      banner.innerHTML = '';
+
+      const eventId = document.getElementById('event_id').value;
+      const payload = {
+        event_id: eventId,
+        full_name: document.getElementById('walkin_name').value.trim(),
+        email: document.getElementById('walkin_email').value.trim(),
+        mobile: document.getElementById('walkin_mobile').value.trim(),
+        immediate_checkin: document.getElementById('walkin_immediate').checked
+      };
+
+      const btn = document.getElementById('walkin-btn');
+      btn.disabled = true;
+      btn.textContent = 'Registering...';
+
+      try {
+        const res = await fetch('/api/staff/walkin', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+
+        if (res.status === 401) {
+          window.location.href = '/staff/login';
+          return;
+        }
+
+        const data = await res.json();
+        if (!res.ok) {
+          banner.innerHTML =
+            `<div class="result-box result-invalid" style="margin-bottom:12px;">${escapeHtml(data.error || 'Walk-in failed.')}</div>`;
+          return;
+        }
+
+        e.target.reset();
+        document.getElementById('walkin_immediate').checked = true;
+        playBeep('checked_in');
+
+        banner.innerHTML = `
+          <div class="result-box result-checked_in" style="margin-bottom:12px;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
+            <div>
+              <strong>Walk-In Registered:</strong> ${escapeHtml(data.full_name)} &middot;
+              Code <span class="mono"><strong>${escapeHtml(data.ticket_code)}</strong></span> (${escapeHtml(data.status)})
+            </div>
+            <a class="btn btn-secondary" style="padding:5px 10px;font-size:0.76rem;" href="${data.qr_data_url}" download="ticket-${escapeHtml(data.ticket_code)}.png">
+              Download QR
+            </a>
+          </div>
+        `;
+
+        recordScan(data.ticket_code, {
+          result_type: data.status === 'Checked in' ? 'checked_in' : 'already',
+          badge: 'Walk-In',
+          message: `${data.full_name} (${data.status})`
+        });
+        await refreshEventTelemetry();
+      } catch (err) {
+        banner.innerHTML =
+          '<div class="result-box result-invalid" style="margin-bottom:12px;">Network error during walk-in registration.</div>';
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'Register Walk-In →';
+      }
+    });
+
+    document.getElementById('logout-link').addEventListener('click', async (e) => {
+      e.preventDefault();
+      await stopScanner();
+      await fetch('/api/staff/logout', { method: 'POST' });
+      window.location.href = '/staff/login';
+    });
+
+    window.addEventListener('beforeunload', () => {
+      if (html5QrCode && isScanning) {
+        html5QrCode.stop().catch(() => {});
+      }
+    });
+
+    loadEvents();
+  </script>
+</body>
+</html>

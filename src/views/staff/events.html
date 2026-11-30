@@ -1,0 +1,517 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Manage Events — CubeTech QR Check-in</title>
+  <link rel="stylesheet" href="/css/styles.css" />
+  <style>
+    .page-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-end;
+      gap: 16px;
+      flex-wrap: wrap;
+      padding-bottom: 18px;
+      margin-bottom: 24px;
+      border-bottom: 1px solid var(--line);
+    }
+
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 14px;
+      margin-bottom: 22px;
+    }
+
+    .kpi-tile {
+      padding: 16px 18px;
+      border-radius: var(--radius);
+      background: #ffffff;
+      border: 1px solid var(--line);
+      box-shadow: var(--shadow-soft);
+      animation: riseIn 0.5s var(--ease-tech) both;
+    }
+
+    .kpi-label {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.7rem;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--muted);
+    }
+
+    .kpi-val {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 1.35rem;
+      font-weight: 700;
+      color: var(--ink);
+      margin-top: 4px;
+    }
+
+    .events-workspace {
+      display: grid;
+      grid-template-columns: minmax(320px, 0.95fr) minmax(380px, 1.35fr);
+      gap: 22px;
+      align-items: start;
+    }
+
+    @media (max-width: 960px) {
+      .events-workspace {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    .two-col-fields {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+    }
+
+    @media (max-width: 560px) {
+      .two-col-fields {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    tbody tr {
+      animation: riseIn 0.35s var(--ease-tech) both;
+      transition: background 0.18s ease;
+    }
+
+    tbody tr:hover td {
+      background: var(--surface-2);
+    }
+
+    .row-btn {
+      padding: 6px 10px;
+      font-size: 0.78rem;
+    }
+
+    .bottom-strip {
+      margin-top: 24px;
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+      gap: 16px;
+    }
+
+    .strip-card {
+      padding: 16px 18px;
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      background: #ffffff;
+      box-shadow: var(--shadow-soft);
+      animation: riseIn 0.6s var(--ease-tech) both;
+    }
+  </style>
+</head>
+<body>
+<header class="topbar">
+  <div class="topbar-inner">
+    <a class="brand" href="/staff/checkin">CubeTech // Staff Ops</a>
+    <nav class="nav-links">
+      <a href="/staff/checkin">Door Check-In</a>
+      <a href="/staff/attendees">Attendees</a>
+      <a href="/staff/events">Manage Events</a>
+      <a href="#" id="logout-link">Sign Out</a>
+    </nav>
+  </div>
+</header>
+
+  <main class="container">
+    <div class="page-head">
+      <div>
+        <h1>Event Lifecycle Manager</h1>
+        <p class="meta mono" style="font-size:0.76rem;">ORGANIZER CONSOLE // CREATE, EDIT &amp; PUBLISH (ASIA/MANILA)</p>
+      </div>
+      <span class="badge badge-ok">CEBU TIME UTC+8</span>
+    </div>
+
+    <section class="kpi-grid" aria-label="Event summary metrics">
+      <div class="kpi-tile" style="animation-delay:40ms;">
+        <div class="kpi-label">Total Events</div>
+        <div id="kpi-total-events" class="kpi-val">0</div>
+      </div>
+      <div class="kpi-tile" style="animation-delay:90ms;">
+        <div class="kpi-label">Published</div>
+        <div id="kpi-published-events" class="kpi-val">0</div>
+      </div>
+      <div class="kpi-tile" style="animation-delay:140ms;">
+        <div class="kpi-label">Closed</div>
+        <div id="kpi-closed-events" class="kpi-val">0</div>
+      </div>
+      <div class="kpi-tile" style="animation-delay:190ms;">
+        <div class="kpi-label">Total Registrations</div>
+        <div id="kpi-total-regs" class="kpi-val">0</div>
+      </div>
+    </section>
+
+    <div class="events-workspace">
+      <!-- Left Column: Create / Edit Event Form -->
+      <section class="card">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;">
+          <h2 id="form-heading">Create New Event</h2>
+          <button type="button" id="cancel-edit-btn" class="btn-secondary" style="display:none;padding:5px 10px;font-size:0.74rem;">
+            Cancel Edit
+          </button>
+        </div>
+        <p class="meta" style="margin-bottom:14px;">
+          Schedule events in Cebu local time and control public registration availability.
+        </p>
+
+        <div id="form-banner"></div>
+
+        <form id="event-form" novalidate>
+          <input type="hidden" id="edit_event_id" value="" />
+
+          <div class="field">
+            <label for="title">Event Title</label>
+            <input id="title" name="title" type="text" placeholder="e.g., Cebu TypeScript Night" required />
+          </div>
+
+          <div class="field">
+            <label for="venue">Venue</label>
+            <input id="venue" name="venue" type="text" placeholder="e.g., Cebu IT Park, Tower 1" required />
+          </div>
+
+          <div class="two-col-fields">
+            <div class="field">
+              <label for="starts_at">Start Date &amp; Time</label>
+              <input id="starts_at" name="starts_at" type="datetime-local" required />
+            </div>
+            <div class="field">
+              <label for="ends_at">End Date &amp; Time</label>
+              <input id="ends_at" name="ends_at" type="datetime-local" required />
+            </div>
+          </div>
+
+          <div class="field">
+            <label for="capacity">Capacity</label>
+            <input id="capacity" name="capacity" type="number" min="1" value="50" required />
+          </div>
+
+          <div class="field">
+            <label for="description">Description</label>
+            <textarea id="description" name="description" rows="3" placeholder="Agenda, speakers, or check-in notes..."></textarea>
+          </div>
+
+          <button id="save-event-btn" type="submit" style="width:100%;">Publish Event &rarr;</button>
+        </form>
+      </section>
+
+      <!-- Right Column: All Events Table -->
+      <section class="card">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:14px;">
+          <h2 style="margin:0;">Scheduled Events</h2>
+          <span class="kpi-label">CLICK EDIT TO MODIFY DETAILS</span>
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Event</th>
+                <th>Schedule</th>
+                <th>Venue</th>
+                <th>Capacity</th>
+                <th>Status</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody id="events-tbody">
+              <tr><td colspan="6" class="mono meta">LOADING_EVENTS...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+
+    <section class="bottom-strip" aria-label="Event management tips">
+      <div class="strip-card" style="animation-delay:100ms;">
+        <div class="kpi-label">01 // SAFE CAPACITY</div>
+        <div style="font-weight:600;font-size:0.92rem;margin:3px 0;">Protected Headcount</div>
+        <p class="meta">Capacity updates cannot drop below already confirmed or checked-in attendees.</p>
+      </div>
+      <div class="strip-card" style="animation-delay:180ms;">
+        <div class="kpi-label">02 // VISIBILITY CONTROL</div>
+        <div style="font-weight:600;font-size:0.92rem;margin:3px 0;">Close or Re-Publish Anytime</div>
+        <p class="meta">Closing an event hides it from public registration while keeping existing passes intact.</p>
+      </div>
+      <div class="strip-card" style="animation-delay:260ms;">
+        <div class="kpi-label">03 // LOCAL PRECISION</div>
+        <div style="font-weight:600;font-size:0.92rem;margin:3px 0;">Consistent Cebu Time</div>
+        <p class="meta">All start and end times display in 12-hour Asia/Manila format across attendee and staff views.</p>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    let cachedEvents = [];
+
+    function escapeHtml(value) {
+      return String(value ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    function showFormBanner(type, message) {
+      const cls = type === 'error' ? 'result-invalid' : 'result-checked_in';
+      document.getElementById('form-banner').innerHTML =
+        `<div class="result-box ${cls}" style="margin-bottom:14px;">${escapeHtml(message)}</div>`;
+    }
+
+    function toDatetimeLocalValue(rawDate) {
+      if (!rawDate) return '';
+      const d = new Date(rawDate);
+      if (Number.isNaN(d.getTime())) return '';
+      const parts = new Intl.DateTimeFormat('sv-SE', {
+        timeZone: 'Asia/Manila',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false
+      }).formatToParts(d);
+
+      const map = Object.fromEntries(parts.map((p) => [p.type, p.value]));
+      return `${map.year}-${map.month}-${map.day}T${map.hour}:${map.minute}`;
+    }
+
+    function resetFormToCreate() {
+      document.getElementById('edit_event_id').value = '';
+      document.getElementById('form-heading').textContent = 'Create New Event';
+      document.getElementById('save-event-btn').textContent = 'Publish Event →';
+      document.getElementById('cancel-edit-btn').style.display = 'none';
+      document.getElementById('event-form').reset();
+      document.getElementById('capacity').value = '50';
+    }
+
+    function startEditEvent(ev) {
+      document.getElementById('form-banner').innerHTML = '';
+      document.getElementById('edit_event_id').value = String(ev.id);
+      document.getElementById('form-heading').textContent = `Edit Event #${Number(ev.id)}`;
+      document.getElementById('save-event-btn').textContent = 'Save Changes →';
+      document.getElementById('cancel-edit-btn').style.display = 'inline-flex';
+
+      document.getElementById('title').value = ev.title || '';
+      document.getElementById('venue').value = ev.venue || '';
+      document.getElementById('starts_at').value = toDatetimeLocalValue(ev.starts_at);
+      document.getElementById('ends_at').value = toDatetimeLocalValue(ev.ends_at);
+      document.getElementById('capacity').value = Number(ev.capacity) || 50;
+      document.getElementById('description').value = ev.description || '';
+      document.getElementById('title').focus();
+    }
+
+    function updateEventKpis(events) {
+      const total = events.length;
+      const published = events.filter((e) => e.status === 'Published').length;
+      const closed = events.filter((e) => e.status !== 'Published').length;
+      const totalRegs = events.reduce((sum, e) => sum + Number(e.registered_count || 0), 0);
+
+      document.getElementById('kpi-total-events').textContent = String(total);
+      document.getElementById('kpi-published-events').textContent = String(published);
+      document.getElementById('kpi-closed-events').textContent = String(closed);
+      document.getElementById('kpi-total-regs').textContent = String(totalRegs);
+    }
+
+    async function loadStaffEvents() {
+      const tbody = document.getElementById('events-tbody');
+      try {
+        const res = await fetch('/api/staff/events');
+        if (res.status === 401) {
+          window.location.href = '/staff/login';
+          return;
+        }
+        const data = await res.json();
+        cachedEvents = Array.isArray(data.events) ? data.events : [];
+        updateEventKpis(cachedEvents);
+
+        if (!cachedEvents.length) {
+          tbody.innerHTML = '<tr><td colspan="6" class="meta">No events created yet.</td></tr>';
+          return;
+        }
+
+        tbody.innerHTML = cachedEvents
+          .map((ev, idx) => {
+            const isPublished = ev.status === 'Published';
+            const badge = isPublished
+              ? '<span class="badge badge-ok">Published</span>'
+              : '<span class="badge badge-danger">Closed</span>';
+            const nextStatus = isPublished ? 'Closed' : 'Published';
+            const toggleLabel = isPublished ? 'Close' : 'Publish';
+
+            return `
+              <tr style="animation-delay:${Math.min(idx * 35, 300)}ms;">
+                <td>
+                  <strong>${escapeHtml(ev.title)}</strong>
+                  ${ev.description ? `<div class="meta" style="font-size:0.78rem;margin-top:2px;">${escapeHtml(ev.description)}</div>` : ''}
+                </td>
+                <td>
+                  <div>${escapeHtml(ev.date_label)}</div>
+                  <div class="meta mono" style="font-size:0.74rem;">${escapeHtml(ev.start_time_label)} – ${escapeHtml(ev.end_time_label)}</div>
+                </td>
+                <td>${escapeHtml(ev.venue)}</td>
+                <td class="mono" style="font-size:0.84rem;">${Number(ev.registered_count || 0)} / ${Number(ev.capacity)}</td>
+                <td>${badge}</td>
+                <td>
+                  <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                    <button type="button" class="btn-secondary row-btn" data-edit-id="${Number(ev.id)}">Edit</button>
+                    <button type="button" class="btn-secondary row-btn" data-toggle-id="${Number(ev.id)}" data-status="${nextStatus}">
+                      ${toggleLabel}
+                    </button>
+                  </div>
+                </td>
+              </tr>
+            `;
+          })
+          .join('');
+      } catch (err) {
+        tbody.innerHTML = '<tr><td colspan="6" class="meta">Failed to load events.</td></tr>';
+      }
+    }
+
+    document.getElementById('cancel-edit-btn').addEventListener('click', () => {
+      document.getElementById('form-banner').innerHTML = '';
+      resetFormToCreate();
+    });
+
+    document.getElementById('event-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      document.getElementById('form-banner').innerHTML = '';
+
+      const editId = document.getElementById('edit_event_id').value.trim();
+      const payload = {
+        title: document.getElementById('title').value.trim(),
+        venue: document.getElementById('venue').value.trim(),
+        starts_at: document.getElementById('starts_at').value,
+        ends_at: document.getElementById('ends_at').value,
+        capacity: Number(document.getElementById('capacity').value),
+        description: document.getElementById('description').value.trim()
+      };
+
+      const btn = document.getElementById('save-event-btn');
+      btn.disabled = true;
+      btn.textContent = editId ? 'Saving...' : 'Publishing...';
+
+      try {
+        const url = editId ? `/api/staff/events/${encodeURIComponent(editId)}` : '/api/staff/events';
+        const method = editId ? 'PUT' : 'POST';
+
+        const res = await fetch(url, {
+          method,
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+
+        if (res.status === 401) {
+          window.location.href = '/staff/login';
+          return;
+        }
+
+        const data = await res.json();
+        if (!res.ok) {
+          showFormBanner('error', data.error || 'Could not save event.');
+          return;
+        }
+
+        showFormBanner('ok', editId ? 'Event details updated.' : 'Event published.');
+        resetFormToCreate();
+        await loadStaffEvents();
+      } catch (err) {
+        showFormBanner('error', 'Network error while saving event.');
+      } finally {
+        btn.disabled = false;
+        btn.textContent = document.getElementById('edit_event_id').value ? 'Save Changes →' : 'Publish Event →';
+      }
+    });
+
+    async function enforceStaffSession() {
+  try {
+    const res = await fetch('/api/staff/session', {
+      cache: 'no-store',
+      credentials: 'same-origin'
+    });
+    if (!res.ok) {
+      window.location.replace('/staff/login');
+    }
+  } catch (_) {
+    window.location.replace('/staff/login');
+  }
+}
+
+// Re-check when navigating back via browser history or bfcache
+window.addEventListener('pageshow', (event) => {
+  if (event.persisted) {
+    enforceStaffSession();
+  }
+});
+
+// Block Backspace navigation outside editable inputs/selects/textareas
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Backspace') {
+    const el = e.target;
+    const isEditable =
+      el &&
+      (el.tagName === 'INPUT' ||
+        el.tagName === 'TEXTAREA' ||
+        el.tagName === 'SELECT' ||
+        el.isContentEditable);
+
+    if (!isEditable) {
+      e.preventDefault();
+      enforceStaffSession();
+    }
+  }
+});
+
+document.getElementById('logout-link').addEventListener('click', async (e) => {
+  e.preventDefault();
+  if (typeof stopScanner === 'function') {
+    await stopScanner();
+  }
+  await fetch('/api/staff/logout', { method: 'POST', credentials: 'same-origin' });
+  window.location.replace('/staff/login');
+});
+
+    document.getElementById('events-tbody').addEventListener('click', async (e) => {
+      const editBtn = e.target.closest('button[data-edit-id]');
+      if (editBtn) {
+        const ev = cachedEvents.find((item) => Number(item.id) === Number(editBtn.dataset.editId));
+        if (ev) startEditEvent(ev);
+        return;
+      }
+
+      const toggleBtn = e.target.closest('button[data-toggle-id]');
+      if (!toggleBtn) return;
+
+      toggleBtn.disabled = true;
+      try {
+        const res = await fetch(`/api/staff/events/${encodeURIComponent(toggleBtn.dataset.toggleId)}/status`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ status: toggleBtn.dataset.status })
+        });
+        if (res.status === 401) {
+          window.location.href = '/staff/login';
+          return;
+        }
+        await loadStaffEvents();
+      } finally {
+        toggleBtn.disabled = false;
+      }
+    });
+
+    document.getElementById('logout-link').addEventListener('click', async (e) => {
+      e.preventDefault();
+      await fetch('/api/staff/logout', { method: 'POST' });
+      window.location.href = '/staff/login';
+    });
+
+    loadStaffEvents();
+  </script>
+</body>
+</html>

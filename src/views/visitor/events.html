@@ -1,0 +1,330 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Upcoming Events — CubeTech QR Check-in</title>
+  <link rel="stylesheet" href="/css/styles.css" />
+  <style>
+    .page-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-end;
+      gap: 16px;
+      flex-wrap: wrap;
+      padding-bottom: 18px;
+      margin-bottom: 24px;
+      border-bottom: 1px solid var(--line);
+    }
+
+    .head-controls {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .search-box {
+      width: 240px;
+      padding: 8px 12px !important;
+      font-size: 0.86rem !important;
+    }
+
+    .filter-pill {
+      padding: 7px 11px;
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.72rem;
+      background: #ffffff;
+      color: var(--muted);
+      border: 1px solid var(--line);
+      border-radius: 6px;
+    }
+
+    .filter-pill.active {
+      background: var(--ink);
+      color: #ffffff;
+      border-color: var(--ink);
+    }
+
+    .desc-text {
+      color: var(--muted);
+      font-size: 0.88rem;
+      margin: 10px 0 14px;
+      line-height: 1.5;
+    }
+
+    .kv-list {
+      display: grid;
+      gap: 6px;
+      padding-top: 10px;
+      border-top: 1px solid var(--line);
+      font-size: 0.84rem;
+    }
+
+    .kv-row {
+      display: flex;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .kv-key {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.72rem;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--muted);
+    }
+
+    .kv-val {
+      color: var(--ink);
+      font-weight: 500;
+      text-align: right;
+    }
+
+    .capacity-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.72rem;
+      color: var(--muted);
+    }
+
+    .capacity-head strong {
+      color: var(--ink);
+    }
+
+    .footer-strip {
+      margin-top: 32px;
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+      gap: 16px;
+    }
+
+    .strip-item {
+      padding: 18px 20px;
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      background: #ffffff;
+      box-shadow: var(--shadow-soft);
+      animation: riseIn 0.65s var(--ease-tech) both;
+      transition: transform 0.25s var(--ease-tech), border-color 0.25s ease;
+    }
+
+    .strip-item:hover {
+      transform: translateY(-3px);
+      border-color: var(--line-strong);
+    }
+
+    .strip-tag {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.72rem;
+      color: var(--muted);
+      letter-spacing: 0.06em;
+      margin-bottom: 6px;
+    }
+
+    .strip-title {
+      font-size: 0.94rem;
+      font-weight: 600;
+      color: var(--ink);
+      margin: 0 0 4px;
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="/">CubeTech // Events</a>
+      <nav class="nav-links">
+        <a href="/" class="active">Events</a>
+        <a href="/ticket">Find Ticket</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container" style="max-width:1240px;">
+    <div class="page-head">
+      <div>
+        <h1>Upcoming Events</h1>
+        <p class="meta mono" style="font-size:0.76rem;">TZ // ASIA/MANILA (UTC+8) &middot; QR PASS SYSTEM</p>
+      </div>
+      <div class="head-controls">
+        <span id="event-count-tag" class="badge badge-warn">0 EVENTS</span>
+        <button type="button" id="toggle-open-btn" class="filter-pill">OPEN ONLY: OFF</button>
+        <input
+          id="event-filter"
+          class="search-box"
+          type="text"
+          placeholder="Filter event or venue..."
+          autocomplete="off"
+        />
+      </div>
+    </div>
+
+    <div id="events-list" class="grid">
+      <div class="card"><p class="meta mono">INITIALIZING_EVENTS...</p></div>
+    </div>
+
+    <section class="footer-strip" aria-label="System workflow">
+      <div class="strip-item" style="animation-delay:120ms;">
+        <div class="strip-tag">01 // REGISTER</div>
+        <p class="strip-title">Instant Pass Generation</p>
+        <p class="meta">Select an event, submit your details, and receive a unique ticket code with QR.</p>
+      </div>
+      <div class="strip-item" style="animation-delay:200ms;">
+        <div class="strip-tag">02 // RETRIEVE</div>
+        <p class="strip-title">Anytime Ticket Lookup</p>
+        <p class="meta">Look up your pass on Find Ticket using your code and email or mobile number.</p>
+      </div>
+      <div class="strip-item" style="animation-delay:280ms;">
+        <div class="strip-tag">03 // CHECK-IN</div>
+        <p class="strip-title">Fast Door Verification</p>
+        <p class="meta">Present your QR code at the entrance for instant camera or code validation.</p>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    let allEvents = [];
+    let openOnly = false;
+
+    function escapeHtml(value) {
+      return String(value ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    function renderEventCard(ev, index) {
+      const capacity = Math.max(1, Number(ev.capacity) || 1);
+      const spotsLeft = Math.max(0, Number(ev.spots_left) || 0);
+      const bookedCount = Math.max(0, capacity - spotsLeft);
+      const fillRatio = Math.min(1, Math.max(0, bookedCount / capacity));
+      const fillPct = Math.round(fillRatio * 100);
+
+      const statusBadge = ev.is_ended
+        ? '<span class="badge badge-danger">Ended</span>'
+        : ev.is_full
+          ? '<span class="badge badge-danger">Full</span>'
+          : '<span class="badge badge-ok">Open</span>';
+
+      const spotsLabel = ev.is_ended
+        ? `Closed (${capacity} cap)`
+        : ev.is_full
+          ? `Full (0 of ${capacity} left)`
+          : `${spotsLeft} of ${capacity} spots left`;
+
+      const actionButton = ev.is_ended || ev.is_full
+        ? `<a class="btn btn-secondary" style="width:100%;" href="/events/${Number(ev.id)}">View Details</a>`
+        : `<a class="btn" style="width:100%;" href="/events/${Number(ev.id)}">Register &rarr;</a>`;
+
+      const descriptionHtml = ev.description
+        ? `<p class="desc-text">${escapeHtml(ev.description)}</p>`
+        : '<p class="desc-text">Session pass and QR door check-in included.</p>';
+
+      return `
+        <article class="card" style="animation-delay:${Math.min(index * 75, 375)}ms;display:flex;flex-direction:column;justify-content:space-between;">
+          <div>
+            <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;">
+              <h2>${escapeHtml(ev.title)}</h2>
+              ${statusBadge}
+            </div>
+            ${descriptionHtml}
+            <div class="kv-list">
+              <div class="kv-row">
+                <span class="kv-key">Date</span>
+                <span class="kv-val">${escapeHtml(ev.date_label)}</span>
+              </div>
+              <div class="kv-row">
+                <span class="kv-key">Time</span>
+                <span class="kv-val">${escapeHtml(ev.start_time_label)} – ${escapeHtml(ev.end_time_label)}</span>
+              </div>
+              <div class="kv-row">
+                <span class="kv-key">Venue</span>
+                <span class="kv-val">${escapeHtml(ev.venue)}</span>
+              </div>
+              <div class="kv-row">
+                <span class="kv-key">Capacity</span>
+                <span class="kv-val mono" style="font-size:0.8rem;">${bookedCount} / ${capacity} booked</span>
+              </div>
+            </div>
+          </div>
+
+          <div style="margin-top:16px;">
+            <div class="capacity-head">
+              <span>${escapeHtml(spotsLabel)}</span>
+              <strong>${fillPct}%</strong>
+            </div>
+            <div class="meter-track">
+              <div class="meter-fill ${ev.is_full ? 'full' : ''}" style="transform:scaleX(${fillRatio});animation-delay:${Math.min(index * 75 + 120, 480)}ms;"></div>
+            </div>
+            <div style="margin-top:14px;">
+              ${actionButton}
+            </div>
+          </div>
+        </article>
+      `;
+    }
+
+    function renderFilteredEvents() {
+      const container = document.getElementById('events-list');
+      const query = document.getElementById('event-filter').value.trim().toLowerCase();
+
+      const filtered = allEvents.filter((ev) => {
+        if (openOnly && (ev.is_ended || ev.is_full)) return false;
+        if (!query) return true;
+        return (
+          String(ev.title || '').toLowerCase().includes(query) ||
+          String(ev.venue || '').toLowerCase().includes(query) ||
+          String(ev.description || '').toLowerCase().includes(query)
+        );
+      });
+
+      document.getElementById('event-count-tag').textContent =
+        `${filtered.length} ${filtered.length === 1 ? 'EVENT' : 'EVENTS'}`;
+
+      if (!filtered.length) {
+        container.innerHTML = '<div class="card"><p class="meta">No matching events found.</p></div>';
+        return;
+      }
+
+      container.innerHTML = filtered.map((ev, idx) => renderEventCard(ev, idx)).join('');
+    }
+
+    async function loadEvents() {
+      const container = document.getElementById('events-list');
+      try {
+        const res = await fetch('/api/events');
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Failed to load events.');
+
+        allEvents = Array.isArray(data.events) ? data.events : [];
+        if (!allEvents.length) {
+          document.getElementById('event-count-tag').textContent = '0 EVENTS';
+          container.innerHTML = '<div class="card"><p class="meta">No published events available.</p></div>';
+          return;
+        }
+
+        renderFilteredEvents();
+      } catch (err) {
+        container.innerHTML = `<div class="card result-invalid">${escapeHtml(err.message || 'Failed to load events.')}</div>`;
+      }
+    }
+
+    document.getElementById('event-filter').addEventListener('input', renderFilteredEvents);
+
+    document.getElementById('toggle-open-btn').addEventListener('click', (e) => {
+      openOnly = !openOnly;
+      e.target.classList.toggle('active', openOnly);
+      e.target.textContent = openOnly ? 'OPEN ONLY: ON' : 'OPEN ONLY: OFF';
+      renderFilteredEvents();
+    });
+
+    loadEvents();
+  </script>
+</body>
+</html>

@@ -1,0 +1,426 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Staff Sign-In — CubeTech QR Check-in</title>
+  <link rel="stylesheet" href="/css/styles.css" />
+  <style>
+    .login-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-end;
+      gap: 16px;
+      flex-wrap: wrap;
+      padding-bottom: 16px;
+      margin-bottom: 22px;
+      border-bottom: 1px solid var(--line);
+    }
+
+    .login-header p {
+      margin: 4px 0 0;
+    }
+
+    .auth-layout {
+      display: grid;
+      grid-template-columns: minmax(340px, 1.15fr) minmax(300px, 0.9fr);
+      gap: 20px;
+      align-items: start;
+    }
+
+    @media (max-width: 820px) {
+      .auth-layout {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    .auth-card {
+      border: 1.5px solid var(--line-strong);
+      box-shadow: var(--shadow-soft);
+    }
+
+    .auth-tag {
+      display: inline-block;
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.7rem;
+      font-weight: 600;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: var(--ink);
+      background: var(--surface-2);
+      border: 1px solid var(--line);
+      padding: 4px 8px;
+      border-radius: 5px;
+      margin-bottom: 10px;
+    }
+
+    .demo-bar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      padding: 10px 14px;
+      margin: 14px 0 18px;
+      border-radius: 8px;
+      background: var(--surface-2);
+      border: 1px dashed var(--line-strong);
+    }
+
+    .demo-bar .mono {
+      font-size: 0.84rem;
+      font-weight: 600;
+      margin-top: 2px;
+    }
+
+    .eyebrow {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.7rem;
+      letter-spacing: 0.05em;
+      color: var(--muted);
+      text-transform: uppercase;
+    }
+
+    .auth-card .field label {
+      font-weight: 600;
+      color: var(--ink);
+    }
+
+    .auth-card input[type="text"],
+    .auth-card input[type="password"] {
+      background: #ffffff;
+      border: 1.5px solid var(--line-strong);
+      font-size: 0.95rem;
+    }
+
+    .auth-card input[type="text"]:focus,
+    .auth-card input[type="password"]:focus {
+      outline: none;
+      border-color: var(--ink);
+      box-shadow: 0 0 0 3px rgba(17, 24, 39, 0.08);
+    }
+
+    .password-wrap {
+      position: relative;
+      display: flex;
+      align-items: center;
+    }
+
+    .password-wrap input {
+      width: 100%;
+      padding-right: 72px;
+    }
+
+    .toggle-pw {
+      position: absolute;
+      right: 6px;
+      padding: 5px 9px;
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.7rem;
+      background: var(--surface-2);
+      color: var(--ink);
+      border: 1px solid var(--line);
+      border-radius: 5px;
+      cursor: pointer;
+    }
+
+    .toggle-pw:hover {
+      background: var(--ink);
+      color: #ffffff;
+    }
+
+    .submit-btn {
+      width: 100%;
+      margin-top: 8px;
+      padding: 11px 16px;
+      font-weight: 600;
+    }
+
+    .session-note {
+      margin-top: 16px;
+      padding-top: 12px;
+      border-top: 1px solid var(--line);
+      font-size: 0.72rem;
+    }
+
+    .module-list {
+      display: grid;
+      gap: 10px;
+      margin-top: 14px;
+    }
+
+    .module-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 12px;
+      padding: 12px 14px;
+      border-radius: 8px;
+      background: var(--surface-2);
+      border: 1px solid var(--line);
+    }
+
+    .module-row h3 {
+      font-size: 0.92rem;
+      margin: 2px 0;
+    }
+
+    .module-row p {
+      margin: 0;
+    }
+
+    .guard-strip {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 14px;
+      margin-top: 20px;
+    }
+
+    @media (max-width: 720px) {
+      .guard-strip {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    .guard-item {
+      padding: 14px 16px;
+      border-radius: var(--radius);
+      border: 1px solid var(--line);
+      background: #ffffff;
+      box-shadow: var(--shadow-soft);
+    }
+
+    .guard-item strong {
+      display: block;
+      font-size: 0.9rem;
+      margin: 3px 0 4px;
+    }
+
+    .guard-item p {
+      margin: 0;
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="/staff/login">CubeTech // Staff Portal</a>
+      <span class="badge badge-warn">RESTRICTED ACCESS</span>
+    </div>
+  </header>
+
+  <main class="container">
+    <div class="login-header">
+      <div>
+        <h1>Staff Sign-In</h1>
+        <p class="meta eyebrow">ACCESS CONTROL // ORGANIZER &amp; DOOR STAFF</p>
+      </div>
+      <span class="badge badge-warn">SESSION PROTECTED</span>
+    </div>
+
+    <div class="auth-layout">
+      <section class="card auth-card" aria-label="Staff authentication form">
+        <span class="auth-tag">01 // Enter Credentials</span>
+        <h2>Sign In to Your Staff Account</h2>
+        <p class="meta">Enter your username and password below to open the check-in and event tools.</p>
+
+        <div class="demo-bar">
+          <div>
+            <span class="eyebrow">Demo Credentials</span>
+            <div class="mono">admin / StaffPass123!</div>
+          </div>
+          <button type="button" id="fill-demo-btn" class="btn-secondary" style="padding:6px 11px;font-size:0.78rem;">
+            Auto-Fill
+          </button>
+        </div>
+
+        <div id="login-error"></div>
+
+        <form id="login-form" novalidate>
+          <div class="field">
+            <label for="username">Username</label>
+            <input
+              id="username"
+              name="username"
+              type="text"
+              autocomplete="username"
+              placeholder="e.g. admin"
+              required
+            />
+            <div id="err-username" class="field-error"></div>
+          </div>
+
+          <div class="field">
+            <label for="password">Password</label>
+            <div class="password-wrap">
+              <input
+                id="password"
+                name="password"
+                type="password"
+                autocomplete="current-password"
+                placeholder="Enter your password"
+                required
+              />
+              <button type="button" id="toggle-pw-btn" class="toggle-pw">SHOW</button>
+            </div>
+            <div id="err-password" class="field-error"></div>
+          </div>
+
+          <button id="login-btn" type="submit" class="submit-btn">Sign In &rarr;</button>
+        </form>
+
+        <p class="meta mono session-note">
+          HTTPONLY SESSION &middot; 8H EXPIRY &middot; BCRYPT VERIFIED
+        </p>
+      </section>
+
+      <section class="card" aria-label="Portal modules">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+          <span class="eyebrow">Portal Capabilities</span>
+          <span class="badge badge-ok">3 MODULES</span>
+        </div>
+        <h2 style="margin-top:4px;">Door &amp; Event Control Suite</h2>
+        <p class="meta">Signing in takes you straight to the live check-in console:</p>
+
+        <div class="module-list">
+          <div class="module-row">
+            <div>
+              <span class="eyebrow">01 // /staff/checkin</span>
+              <h3>Live Camera QR &amp; Code Scanner</h3>
+              <p class="meta">Scan attendee passes via webcam or USB scanner with duplicate-entry protection.</p>
+            </div>
+            <span class="badge badge-warn">DOOR</span>
+          </div>
+
+          <div class="module-row">
+            <div>
+              <span class="eyebrow">02 // /staff/attendees</span>
+              <h3>Attendee Roster &amp; CSV Export</h3>
+              <p class="meta">Search registrations, toggle check-in status, cancel spots, and export CSV.</p>
+            </div>
+            <span class="badge badge-warn">ROSTER</span>
+          </div>
+
+          <div class="module-row">
+            <div>
+              <span class="eyebrow">03 // /staff/events</span>
+              <h3>Event Publishing &amp; Capacity Controls</h3>
+              <p class="meta">Create Cebu-timezone events and switch Published or Closed states.</p>
+            </div>
+            <span class="badge badge-warn">ADMIN</span>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <section class="guard-strip" aria-label="Security details">
+      <div class="guard-item">
+        <span class="eyebrow">01 // Protected Routes</span>
+        <strong>Session &amp; History Guard</strong>
+        <p class="meta">Unauthenticated requests redirect to sign-in, and post-logout back navigation is blocked.</p>
+      </div>
+      <div class="guard-item">
+        <span class="eyebrow">02 // Audit Timestamps</span>
+        <strong>Asia/Manila Logging</strong>
+        <p class="meta">Check-ins record local Cebu timestamps to prevent pass sharing.</p>
+      </div>
+      <div class="guard-item">
+        <span class="eyebrow">03 // Direct Launch</span>
+        <strong>Instant Scanner Handoff</strong>
+        <p class="meta">Successful sign-in opens the door check-in workflow immediately.</p>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    function escapeHtml(value) {
+      return String(value ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    function clearLoginErrors() {
+      document.getElementById('err-username').textContent = '';
+      document.getElementById('err-password').textContent = '';
+      document.getElementById('login-error').innerHTML = '';
+    }
+
+    function showLoginBanner(message) {
+      document.getElementById('login-error').innerHTML =
+        `<div class="result-box result-invalid" style="margin-bottom:14px;">${escapeHtml(message)}</div>`;
+    }
+
+    (async function checkExistingSession() {
+      try {
+        const res = await fetch('/api/staff/me', { cache: 'no-store' });
+        const data = await res.json();
+        if (data.authenticated) {
+          window.location.replace('/staff/checkin');
+        }
+      } catch (_) {}
+    })();
+
+    document.getElementById('fill-demo-btn').addEventListener('click', () => {
+      clearLoginErrors();
+      document.getElementById('username').value = 'admin';
+      document.getElementById('password').value = 'StaffPass123!';
+      document.getElementById('login-btn').focus();
+    });
+
+    document.getElementById('toggle-pw-btn').addEventListener('click', () => {
+      const pwInput = document.getElementById('password');
+      const toggleBtn = document.getElementById('toggle-pw-btn');
+      const hidden = pwInput.type === 'password';
+      pwInput.type = hidden ? 'text' : 'password';
+      toggleBtn.textContent = hidden ? 'HIDE' : 'SHOW';
+    });
+
+    document.getElementById('login-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      clearLoginErrors();
+
+      const username = document.getElementById('username').value.trim();
+      const password = document.getElementById('password').value;
+
+      let invalid = false;
+      if (!username) {
+        document.getElementById('err-username').textContent = 'Username is required.';
+        invalid = true;
+      }
+      if (!password) {
+        document.getElementById('err-password').textContent = 'Password is required.';
+        invalid = true;
+      }
+      if (invalid) return;
+
+      const btn = document.getElementById('login-btn');
+      btn.disabled = true;
+      btn.textContent = 'Signing in...';
+
+      try {
+        const res = await fetch('/api/staff/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ username, password })
+        });
+        const data = await res.json();
+
+        if (!res.ok) {
+          showLoginBanner(data.error || 'Invalid username or password.');
+          btn.disabled = false;
+          btn.textContent = 'Sign In →';
+          return;
+        }
+
+        window.location.replace('/staff/checkin');
+      } catch (_) {
+        showLoginBanner('Network error while signing in. Please try again.');
+        btn.disabled = false;
+        btn.textContent = 'Sign In →';
+      }
+    });
+  </script>
+</body>
+</html>
