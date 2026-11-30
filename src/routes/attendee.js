@@ -17,34 +17,35 @@ async function getEventWithCounts(eventId) {
        e.title,
        e.description,
        e.venue,
-       e.starts_at,
-       e.ends_at,
+       e.event_date,
        e.capacity,
        e.status,
-       COUNT(CASE WHEN r.status IN ('Confirmed', 'Checked in') THEN 1 END) AS active_count
+       COUNT(CASE WHEN r.status IN ('REGISTERED', 'CHECKED_IN') THEN 1 END) AS active_count
      FROM events e
      LEFT JOIN registrations r ON r.event_id = e.id
      WHERE e.id = ?
-     GROUP BY e.id, e.title, e.description, e.venue, e.starts_at, e.ends_at, e.capacity, e.status`,
+     GROUP BY e.id, e.title, e.description, e.venue, e.event_date, e.capacity, e.status`,
     [eventId]
   );
 
   if (!rows.length) return null;
 
   const ev = rows[0];
-  const isEnded = new Date(ev.ends_at) < new Date() || ev.status === 'Closed';
+  const isEnded = new Date(ev.event_date) < new Date() || ev.status === 'CLOSED';
   const activeCount = Number(ev.active_count || 0);
   const spotsLeft = Math.max(0, Number(ev.capacity) - activeCount);
 
   return {
     ...ev,
+    starts_at: ev.event_date,
+    ends_at: ev.event_date,
     active_count: activeCount,
     spots_left: spotsLeft,
     is_full: spotsLeft <= 0,
     is_ended: isEnded,
-    date_label: formatEventDate(ev.starts_at),
-    start_time_label: formatTime12h(ev.starts_at),
-    end_time_label: formatTime12h(ev.ends_at)
+    date_label: formatEventDate(ev.event_date),
+    start_time_label: formatTime12h(ev.event_date),
+    end_time_label: formatTime12h(ev.event_date)
   };
 }
 
@@ -56,21 +57,20 @@ router.get('/events', async (req, res) => {
          e.title,
          e.description,
          e.venue,
-         e.starts_at,
-         e.ends_at,
+         e.event_date,
          e.capacity,
          e.status,
-         COUNT(CASE WHEN r.status IN ('Confirmed', 'Checked in') THEN 1 END) AS active_count
+         COUNT(CASE WHEN r.status IN ('REGISTERED', 'CHECKED_IN') THEN 1 END) AS active_count
        FROM events e
        LEFT JOIN registrations r ON r.event_id = e.id
-       WHERE e.status = 'Published'
-       GROUP BY e.id, e.title, e.description, e.venue, e.starts_at, e.ends_at, e.capacity, e.status
-       ORDER BY e.starts_at ASC`
+       WHERE e.status = 'PUBLISHED'
+       GROUP BY e.id, e.title, e.description, e.venue, e.event_date, e.capacity, e.status
+       ORDER BY e.event_date ASC`
     );
 
     const now = new Date();
     const events = rows.map((ev) => {
-      const isEnded = new Date(ev.ends_at) < now;
+      const isEnded = new Date(ev.event_date) < now;
       const activeCount = Number(ev.active_count || 0);
       const spotsLeft = Math.max(0, Number(ev.capacity) - activeCount);
 
@@ -84,9 +84,9 @@ router.get('/events', async (req, res) => {
         spots_left: spotsLeft,
         is_full: spotsLeft <= 0,
         is_ended: isEnded,
-        date_label: formatEventDate(ev.starts_at),
-        start_time_label: formatTime12h(ev.starts_at),
-        end_time_label: formatTime12h(ev.ends_at)
+        date_label: formatEventDate(ev.event_date),
+        start_time_label: formatTime12h(ev.event_date),
+        end_time_label: formatTime12h(ev.event_date)
       };
     });
 
@@ -105,7 +105,7 @@ router.get('/events/:id', async (req, res) => {
     }
 
     const ev = await getEventWithCounts(eventId);
-    if (!ev || ev.status !== 'Published') {
+    if (!ev || ev.status !== 'PUBLISHED') {
       return res.status(404).json({ error: 'Event not found.' });
     }
 
@@ -150,7 +150,7 @@ router.post('/events/:id/register', async (req, res) => {
     }
 
     const ev = await getEventWithCounts(eventId);
-    if (!ev || ev.status !== 'Published') {
+    if (!ev || ev.status !== 'PUBLISHED') {
       return res.status(404).json({ error: 'Event not found or unavailable.' });
     }
 
@@ -169,7 +169,7 @@ router.post('/events/:id/register', async (req, res) => {
       [eventId, email]
     );
 
-    if (existing.length > 0 && existing[0].status !== 'Cancelled') {
+    if (existing.length > 0 && existing[0].status !== 'CANCELLED') {
       return res.status(409).json({
         error: 'This email is already registered for this event.',
         fieldErrors: { email: 'This email is already registered for this event.' }
@@ -199,8 +199,8 @@ router.post('/events/:id/register', async (req, res) => {
     }
 
     const [result] = await pool.query(
-      `INSERT INTO registrations (event_id, full_name, email, mobile, ticket_code, status)
-       VALUES (?, ?, ?, ?, ?, 'Confirmed')`,
+      `INSERT INTO registrations (event_id, full_name, email, mobile, ticket_code, source, status)
+       VALUES (?, ?, ?, ?, ?, 'ONLINE', 'REGISTERED')`,
       [eventId, fullName, email, mobile, ticketCode]
     );
 
@@ -231,7 +231,7 @@ router.post('/events/:id/register', async (req, res) => {
         email,
         mobile,
         ticket_code: ticketCode,
-        status: 'Confirmed',
+        status: 'REGISTERED',
         qr_data_url: qrDataUrl,
         event: {
           id: ev.id,
@@ -272,13 +272,12 @@ router.get('/tickets/lookup', async (req, res) => {
          r.mobile,
          r.ticket_code,
          r.status,
-         r.registered_at,
+         r.created_at,
          r.checked_in_at,
          e.id AS event_id,
          e.title AS event_title,
          e.venue AS event_venue,
-         e.starts_at,
-         e.ends_at
+         e.event_date
        FROM registrations r
        JOIN events e ON e.id = r.event_id
        WHERE UPPER(r.ticket_code) = ?
@@ -309,9 +308,9 @@ router.get('/tickets/lookup', async (req, res) => {
           id: row.event_id,
           title: row.event_title,
           venue: row.event_venue,
-          date_label: formatEventDate(row.starts_at),
-          start_time_label: formatTime12h(row.starts_at),
-          end_time_label: formatTime12h(row.ends_at)
+          date_label: formatEventDate(row.event_date),
+          start_time_label: formatTime12h(row.event_date),
+          end_time_label: formatTime12h(row.event_date)
         }
       }
     });

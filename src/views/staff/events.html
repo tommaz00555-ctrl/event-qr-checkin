@@ -263,6 +263,10 @@
         `<div class="result-box ${cls}" style="margin-bottom:14px;">${escapeHtml(message)}</div>`;
     }
 
+    function isPublishedStatus(status) {
+      return String(status || '').toUpperCase() === 'PUBLISHED';
+    }
+
     function toDatetimeLocalValue(rawDate) {
       if (!rawDate) return '';
       const d = new Date(rawDate);
@@ -299,8 +303,8 @@
 
       document.getElementById('title').value = ev.title || '';
       document.getElementById('venue').value = ev.venue || '';
-      document.getElementById('starts_at').value = toDatetimeLocalValue(ev.starts_at);
-      document.getElementById('ends_at').value = toDatetimeLocalValue(ev.ends_at);
+      document.getElementById('starts_at').value = toDatetimeLocalValue(ev.starts_at || ev.event_date);
+      document.getElementById('ends_at').value = toDatetimeLocalValue(ev.ends_at || ev.event_date);
       document.getElementById('capacity').value = Number(ev.capacity) || 50;
       document.getElementById('description').value = ev.description || '';
       document.getElementById('title').focus();
@@ -308,8 +312,8 @@
 
     function updateEventKpis(events) {
       const total = events.length;
-      const published = events.filter((e) => e.status === 'Published').length;
-      const closed = events.filter((e) => e.status !== 'Published').length;
+      const published = events.filter((e) => isPublishedStatus(e.status)).length;
+      const closed = events.filter((e) => !isPublishedStatus(e.status)).length;
       const totalRegs = events.reduce((sum, e) => sum + Number(e.registered_count || 0), 0);
 
       document.getElementById('kpi-total-events').textContent = String(total);
@@ -337,12 +341,12 @@
 
         tbody.innerHTML = cachedEvents
           .map((ev, idx) => {
-            const isPublished = ev.status === 'Published';
-            const badge = isPublished
+            const published = isPublishedStatus(ev.status);
+            const badge = published
               ? '<span class="badge badge-ok">Published</span>'
               : '<span class="badge badge-danger">Closed</span>';
-            const nextStatus = isPublished ? 'Closed' : 'Published';
-            const toggleLabel = isPublished ? 'Close' : 'Publish';
+            const nextStatus = published ? 'CLOSED' : 'PUBLISHED';
+            const toggleLabel = published ? 'Close' : 'Publish';
 
             return `
               <tr style="animation-delay:${Math.min(idx * 35, 300)}ms;">
@@ -430,52 +434,52 @@
     });
 
     async function enforceStaffSession() {
-  try {
-    const res = await fetch('/api/staff/session', {
-      cache: 'no-store',
-      credentials: 'same-origin'
+      try {
+        const res = await fetch('/api/staff/session', {
+          cache: 'no-store',
+          credentials: 'same-origin'
+        });
+        if (!res.ok) {
+          window.location.replace('/staff/login');
+        }
+      } catch (_) {
+        window.location.replace('/staff/login');
+      }
+    }
+
+    // Re-check when navigating back via browser history or bfcache
+    window.addEventListener('pageshow', (event) => {
+      if (event.persisted) {
+        enforceStaffSession();
+      }
     });
-    if (!res.ok) {
-      window.location.replace('/staff/login');
-    }
-  } catch (_) {
-    window.location.replace('/staff/login');
-  }
-}
 
-// Re-check when navigating back via browser history or bfcache
-window.addEventListener('pageshow', (event) => {
-  if (event.persisted) {
-    enforceStaffSession();
-  }
-});
+    // Block Backspace navigation outside editable inputs/selects/textareas
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Backspace') {
+        const el = e.target;
+        const isEditable =
+          el &&
+          (el.tagName === 'INPUT' ||
+            el.tagName === 'TEXTAREA' ||
+            el.tagName === 'SELECT' ||
+            el.isContentEditable);
 
-// Block Backspace navigation outside editable inputs/selects/textareas
-document.addEventListener('keydown', (e) => {
-  if (e.key === 'Backspace') {
-    const el = e.target;
-    const isEditable =
-      el &&
-      (el.tagName === 'INPUT' ||
-        el.tagName === 'TEXTAREA' ||
-        el.tagName === 'SELECT' ||
-        el.isContentEditable);
+        if (!isEditable) {
+          e.preventDefault();
+          enforceStaffSession();
+        }
+      }
+    });
 
-    if (!isEditable) {
+    document.getElementById('logout-link').addEventListener('click', async (e) => {
       e.preventDefault();
-      enforceStaffSession();
-    }
-  }
-});
-
-document.getElementById('logout-link').addEventListener('click', async (e) => {
-  e.preventDefault();
-  if (typeof stopScanner === 'function') {
-    await stopScanner();
-  }
-  await fetch('/api/staff/logout', { method: 'POST', credentials: 'same-origin' });
-  window.location.replace('/staff/login');
-});
+      if (typeof stopScanner === 'function') {
+        await stopScanner();
+      }
+      await fetch('/api/staff/logout', { method: 'POST', credentials: 'same-origin' });
+      window.location.replace('/staff/login');
+    });
 
     document.getElementById('events-tbody').addEventListener('click', async (e) => {
       const editBtn = e.target.closest('button[data-edit-id]');
@@ -503,12 +507,6 @@ document.getElementById('logout-link').addEventListener('click', async (e) => {
       } finally {
         toggleBtn.disabled = false;
       }
-    });
-
-    document.getElementById('logout-link').addEventListener('click', async (e) => {
-      e.preventDefault();
-      await fetch('/api/staff/logout', { method: 'POST' });
-      window.location.href = '/staff/login';
     });
 
     loadStaffEvents();

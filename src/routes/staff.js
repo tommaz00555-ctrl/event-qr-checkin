@@ -22,7 +22,7 @@ router.post('/login', async (req, res) => {
     }
 
     const [rows] = await pool.query(
-      'SELECT id, name, username, password_hash, role FROM staff_users WHERE username = ? LIMIT 1',
+      'SELECT id, full_name, username, password_hash, role FROM staff_users WHERE username = ? AND is_active = 1 LIMIT 1',
       [username]
     );
 
@@ -38,7 +38,7 @@ router.post('/login', async (req, res) => {
 
     req.session.staffUser = {
       id: user.id,
-      name: user.name,
+      name: user.full_name,
       username: user.username,
       role: user.role
     };
@@ -99,21 +99,18 @@ router.patch('/registrations/:id/checkin', requireStaffApi, async (req, res) => 
 
     if (checkedIn) {
       const sqlNow = toSqlDateTimeManila(new Date());
-      const staffId = req.session.staffUser?.id || null;
       await pool.query(
         `UPDATE registrations
-         SET status = 'Checked in',
-             checked_in_at = COALESCE(checked_in_at, ?),
-             checked_in_by = COALESCE(checked_in_by, ?)
+         SET status = 'CHECKED_IN',
+             checked_in_at = COALESCE(checked_in_at, ?)
          WHERE id = ?`,
-        [sqlNow, staffId, regId]
+        [sqlNow, regId]
       );
     } else {
       await pool.query(
         `UPDATE registrations
-         SET status = 'Confirmed',
-             checked_in_at = NULL,
-             checked_in_by = NULL
+         SET status = 'REGISTERED',
+             checked_in_at = NULL
          WHERE id = ?`,
         [regId]
       );
@@ -153,17 +150,18 @@ router.patch('/registrations/:id/cancel', requireStaffApi, async (req, res) => {
     }
 
     const reg = rows[0];
+    const sqlNow = toSqlDateTimeManila(new Date());
 
     await pool.query(
       `UPDATE registrations
-       SET status = 'Cancelled',
+       SET status = 'CANCELLED',
            checked_in_at = NULL,
-           checked_in_by = NULL
+           cancelled_at = COALESCE(cancelled_at, ?)
        WHERE id = ?`,
-      [regId]
+      [sqlNow, regId]
     );
 
-    if (reg.status !== 'Cancelled') {
+    if (reg.status !== 'CANCELLED') {
       sendCancellationEmail({
         to: reg.email,
         fullName: reg.full_name,
@@ -189,23 +187,24 @@ router.get('/events', requireStaffApi, async (req, res) => {
          e.title,
          e.description,
          e.venue,
-         e.starts_at,
-         e.ends_at,
+         e.event_date,
          e.capacity,
          e.status,
-         COUNT(CASE WHEN r.status IN ('Confirmed', 'Checked in') THEN 1 END) AS registered_count
+         COUNT(CASE WHEN r.status IN ('REGISTERED', 'CHECKED_IN') THEN 1 END) AS registered_count
        FROM events e
        LEFT JOIN registrations r ON r.event_id = e.id
-       GROUP BY e.id, e.title, e.description, e.venue, e.starts_at, e.ends_at, e.capacity, e.status
-       ORDER BY e.starts_at DESC`
+       GROUP BY e.id, e.title, e.description, e.venue, e.event_date, e.capacity, e.status
+       ORDER BY e.event_date DESC`
     );
 
     const events = rows.map((ev) => ({
       ...ev,
+      starts_at: ev.event_date,
+      ends_at: ev.event_date,
       registered_count: Number(ev.registered_count || 0),
-      date_label: formatEventDate(ev.starts_at),
-      start_time_label: formatTime12h(ev.starts_at),
-      end_time_label: formatTime12h(ev.ends_at)
+      date_label: formatEventDate(ev.event_date),
+      start_time_label: formatTime12h(ev.event_date),
+      end_time_label: formatTime12h(ev.event_date)
     }));
 
     return res.json({ events });
@@ -220,30 +219,25 @@ router.post('/events', requireStaffApi, async (req, res) => {
     const title = String(req.body.title || '').trim();
     const description = String(req.body.description || '').trim();
     const venue = String(req.body.venue || '').trim();
-    const startsAtRaw = String(req.body.starts_at || '').trim();
-    const endsAtRaw = String(req.body.ends_at || '').trim();
+    const eventDateRaw = String(req.body.event_date || req.body.starts_at || '').trim();
     const capacity = Number(req.body.capacity);
 
-    if (!title || !venue || !startsAtRaw || !endsAtRaw) {
-      return res.status(400).json({ error: 'Title, venue, start time, and end time are required.' });
+    if (!title || !venue || !eventDateRaw) {
+      return res.status(400).json({ error: 'Title, venue, and event date/time are required.' });
     }
     if (!Number.isInteger(capacity) || capacity <= 0) {
       return res.status(400).json({ error: 'Capacity must be a positive whole number.' });
     }
 
-    const startsAtSql = toSqlDateTimeManila(startsAtRaw);
-    const endsAtSql = toSqlDateTimeManila(endsAtRaw);
-    if (!startsAtSql || !endsAtSql) {
-      return res.status(400).json({ error: 'Invalid start or end date/time.' });
-    }
-    if (endsAtSql <= startsAtSql) {
-      return res.status(400).json({ error: 'End time must be after start time.' });
+    const eventDateSql = toSqlDateTimeManila(eventDateRaw);
+    if (!eventDateSql) {
+      return res.status(400).json({ error: 'Invalid event date/time.' });
     }
 
     const [result] = await pool.query(
-      `INSERT INTO events (title, description, venue, starts_at, ends_at, capacity, status)
-       VALUES (?, ?, ?, ?, ?, ?, 'Published')`,
-      [title, description || null, venue, startsAtSql, endsAtSql, capacity]
+      `INSERT INTO events (title, description, venue, event_date, capacity, status)
+       VALUES (?, ?, ?, ?, ?, 'PUBLISHED')`,
+      [title, description || null, venue, eventDateSql, capacity]
     );
 
     return res.status(201).json({ ok: true, id: result.insertId });
@@ -259,31 +253,26 @@ router.put('/events/:id', requireStaffApi, async (req, res) => {
     const title = String(req.body.title || '').trim();
     const description = String(req.body.description || '').trim();
     const venue = String(req.body.venue || '').trim();
-    const startsAtRaw = String(req.body.starts_at || '').trim();
-    const endsAtRaw = String(req.body.ends_at || '').trim();
+    const eventDateRaw = String(req.body.event_date || req.body.starts_at || '').trim();
     const capacity = Number(req.body.capacity);
 
     if (!Number.isInteger(eventId) || eventId <= 0) {
       return res.status(400).json({ error: 'Invalid event ID.' });
     }
-    if (!title || !venue || !startsAtRaw || !endsAtRaw) {
-      return res.status(400).json({ error: 'Title, venue, start time, and end time are required.' });
+    if (!title || !venue || !eventDateRaw) {
+      return res.status(400).json({ error: 'Title, venue, and event date/time are required.' });
     }
     if (!Number.isInteger(capacity) || capacity <= 0) {
       return res.status(400).json({ error: 'Capacity must be a positive whole number.' });
     }
 
-    const startsAtSql = toSqlDateTimeManila(startsAtRaw);
-    const endsAtSql = toSqlDateTimeManila(endsAtRaw);
-    if (!startsAtSql || !endsAtSql) {
-      return res.status(400).json({ error: 'Invalid start or end date/time.' });
-    }
-    if (endsAtSql <= startsAtSql) {
-      return res.status(400).json({ error: 'End time must be after start time.' });
+    const eventDateSql = toSqlDateTimeManila(eventDateRaw);
+    if (!eventDateSql) {
+      return res.status(400).json({ error: 'Invalid event date/time.' });
     }
 
     const [[counts]] = await pool.query(
-      `SELECT COUNT(CASE WHEN status IN ('Confirmed', 'Checked in') THEN 1 END) AS active_count
+      `SELECT COUNT(CASE WHEN status IN ('REGISTERED', 'CHECKED_IN') THEN 1 END) AS active_count
        FROM registrations
        WHERE event_id = ?`,
       [eventId]
@@ -297,9 +286,9 @@ router.put('/events/:id', requireStaffApi, async (req, res) => {
 
     const [result] = await pool.query(
       `UPDATE events
-       SET title = ?, description = ?, venue = ?, starts_at = ?, ends_at = ?, capacity = ?
+       SET title = ?, description = ?, venue = ?, event_date = ?, capacity = ?
        WHERE id = ?`,
-      [title, description || null, venue, startsAtSql, endsAtSql, capacity, eventId]
+      [title, description || null, venue, eventDateSql, capacity, eventId]
     );
 
     if (result.affectedRows === 0) {
@@ -316,18 +305,18 @@ router.put('/events/:id', requireStaffApi, async (req, res) => {
 router.patch('/events/:id/status', requireStaffApi, async (req, res) => {
   try {
     const eventId = Number(req.params.id);
-    const status = String(req.body.status || '').trim();
+    const normalizedStatus = String(req.body.status || '').trim().toUpperCase();
 
     if (!Number.isInteger(eventId) || eventId <= 0) {
       return res.status(400).json({ error: 'Invalid event ID.' });
     }
-    if (!['Published', 'Closed'].includes(status)) {
-      return res.status(400).json({ error: 'Status must be Published or Closed.' });
+    if (!['PUBLISHED', 'CLOSED'].includes(normalizedStatus)) {
+      return res.status(400).json({ error: 'Status must be PUBLISHED or CLOSED.' });
     }
 
     const [result] = await pool.query(
       'UPDATE events SET status = ? WHERE id = ?',
-      [status, eventId]
+      [normalizedStatus, eventId]
     );
 
     if (result.affectedRows === 0) {
@@ -378,15 +367,14 @@ router.post('/walkin', requireStaffApi, async (req, res) => {
          e.id,
          e.title,
          e.venue,
-         e.starts_at,
-         e.ends_at,
+         e.event_date,
          e.capacity,
          e.status,
-         COUNT(CASE WHEN r.status IN ('Confirmed', 'Checked in') THEN 1 END) AS active_count
+         COUNT(CASE WHEN r.status IN ('REGISTERED', 'CHECKED_IN') THEN 1 END) AS active_count
        FROM events e
        LEFT JOIN registrations r ON r.event_id = e.id
        WHERE e.id = ?
-       GROUP BY e.id, e.title, e.venue, e.starts_at, e.ends_at, e.capacity, e.status`,
+       GROUP BY e.id, e.title, e.venue, e.event_date, e.capacity, e.status`,
       [eventId]
     );
 
@@ -407,7 +395,7 @@ router.post('/walkin', requireStaffApi, async (req, res) => {
       [eventId, email]
     );
 
-    if (existing.length > 0 && existing[0].status !== 'Cancelled') {
+    if (existing.length > 0 && existing[0].status !== 'CANCELLED') {
       return res.status(409).json({
         error: 'This email is already registered for this event.'
       });
@@ -435,15 +423,14 @@ router.post('/walkin', requireStaffApi, async (req, res) => {
       return res.status(500).json({ error: 'Could not generate a unique ticket code.' });
     }
 
-    const status = immediateCheckIn ? 'Checked in' : 'Confirmed';
+    const status = immediateCheckIn ? 'CHECKED_IN' : 'REGISTERED';
     const sqlNow = toSqlDateTimeManila(new Date());
     const checkedInAtVal = immediateCheckIn ? sqlNow : null;
-    const checkedInByVal = immediateCheckIn ? (req.session.staffUser?.id || null) : null;
 
     await pool.query(
-      `INSERT INTO registrations (event_id, full_name, email, mobile, ticket_code, status, checked_in_at, checked_in_by)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-      [eventId, fullName, email, mobile, ticketCode, status, checkedInAtVal, checkedInByVal]
+      `INSERT INTO registrations (event_id, full_name, email, mobile, ticket_code, source, status, checked_in_at)
+       VALUES (?, ?, ?, ?, ?, 'WALK_IN', ?, ?)`,
+      [eventId, fullName, email, mobile, ticketCode, status, checkedInAtVal]
     );
 
     const qrDataUrl = await QRCode.toDataURL(ticketCode, {
@@ -458,9 +445,9 @@ router.post('/walkin', requireStaffApi, async (req, res) => {
       ticketCode,
       qrDataUrl,
       eventTitle: ev.title,
-      dateLabel: formatEventDate(ev.starts_at),
-      startTimeLabel: formatTime12h(ev.starts_at),
-      endTimeLabel: formatTime12h(ev.ends_at),
+      dateLabel: formatEventDate(ev.event_date),
+      startTimeLabel: formatTime12h(ev.event_date),
+      endTimeLabel: formatTime12h(ev.event_date),
       venue: ev.venue
     }).catch((mailErr) => {
       console.error('Failed to send walk-in email:', mailErr);
@@ -520,7 +507,7 @@ router.post('/checkin', requireStaffApi, async (req, res) => {
       });
     }
 
-    if (reg.status === 'Checked in') {
+    if (reg.status === 'CHECKED_IN') {
       return res.json({
         result_type: 'already',
         badge: 'Already checked in',
@@ -531,7 +518,7 @@ router.post('/checkin', requireStaffApi, async (req, res) => {
       });
     }
 
-    if (reg.status !== 'Confirmed') {
+    if (reg.status !== 'REGISTERED') {
       return res.json({
         result_type: 'invalid',
         badge: 'Invalid ticket',
@@ -540,13 +527,12 @@ router.post('/checkin', requireStaffApi, async (req, res) => {
     }
 
     const sqlNow = toSqlDateTimeManila(new Date());
-    const staffId = req.session.staffUser.id;
 
     await pool.query(
       `UPDATE registrations
-       SET status = 'Checked in', checked_in_at = ?, checked_in_by = ?
+       SET status = 'CHECKED_IN', checked_in_at = ?
        WHERE id = ?`,
-      [sqlNow, staffId, reg.id]
+      [sqlNow, reg.id]
     );
 
     return res.json({
@@ -573,7 +559,7 @@ router.get('/events/:id/attendees', requireStaffApi, async (req, res) => {
     }
 
     const [eventRows] = await pool.query(
-      'SELECT id, title, capacity, venue, starts_at, ends_at FROM events WHERE id = ? LIMIT 1',
+      'SELECT id, title, capacity, venue, event_date FROM events WHERE id = ? LIMIT 1',
       [eventId]
     );
 
@@ -582,17 +568,17 @@ router.get('/events/:id/attendees', requireStaffApi, async (req, res) => {
     }
 
     const [allRegs] = await pool.query(
-      `SELECT id, full_name, email, mobile, ticket_code, status, registered_at, checked_in_at
+      `SELECT id, full_name, email, mobile, ticket_code, status, created_at, checked_in_at
        FROM registrations
        WHERE event_id = ?
-       ORDER BY registered_at DESC`,
+       ORDER BY created_at DESC`,
       [eventId]
     );
 
     const registeredCount = allRegs.filter(
-      (r) => r.status === 'Confirmed' || r.status === 'Checked in'
+      (r) => r.status === 'REGISTERED' || r.status === 'CHECKED_IN'
     ).length;
-    const checkedInCount = allRegs.filter((r) => r.status === 'Checked in').length;
+    const checkedInCount = allRegs.filter((r) => r.status === 'CHECKED_IN').length;
 
     const filtered = search
       ? allRegs.filter(
@@ -609,8 +595,8 @@ router.get('/events/:id/attendees', requireStaffApi, async (req, res) => {
       mobile: r.mobile,
       ticket_code: r.ticket_code,
       status: r.status,
-      checked_in: r.status === 'Checked in',
-      registered_at_label: formatDateTimeManila(r.registered_at),
+      checked_in: r.status === 'CHECKED_IN',
+      registered_at_label: formatDateTimeManila(r.created_at),
       checked_in_at_label: formatDateTimeManila(r.checked_in_at)
     }));
 
