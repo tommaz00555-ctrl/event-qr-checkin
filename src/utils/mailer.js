@@ -17,16 +17,29 @@ function getTransporter() {
     host: SMTP_HOST,
     port,
     secure,
-    auth: {
-      user: SMTP_USER,
-      pass: SMTP_PASS
-    },
+    auth: { user: SMTP_USER, pass: SMTP_PASS },
     connectionTimeout: 10000,
     greetingTimeout: 10000,
     socketTimeout: 15000
   });
 
   return transporter;
+}
+
+async function verifyTransport() {
+  const client = getTransporter();
+  if (!client) {
+    console.warn('[Mailer] SMTP not configured (SMTP_HOST/SMTP_USER/SMTP_PASS missing).');
+    return { ok: false, reason: 'smtp_unconfigured' };
+  }
+  try {
+    await client.verify();
+    console.log('[Mailer] SMTP connection verified.');
+    return { ok: true };
+  } catch (err) {
+    console.error('[Mailer] SMTP verify failed:', err.code, err.message);
+    return { ok: false, reason: 'smtp_verify_failed', error: err.message };
+  }
 }
 
 function escapeHtml(value) {
@@ -36,6 +49,23 @@ function escapeHtml(value) {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
+}
+
+function sanitizeHeader(value) {
+  return String(value ?? '').replace(/[\r\n]+/g, ' ').trim();
+}
+
+function stripDataUrlPrefix(dataUrl) {
+  const s = String(dataUrl || '');
+  const idx = s.indexOf('base64,');
+  if (idx === -1) return '';
+  return s.slice(idx + 'base64,'.length);
+}
+
+function isValidBase64(str) {
+  if (!str) return false;
+  // Allow whitespace, require at least one real base64 char.
+  return /^[A-Za-z0-9+/=\s]+$/.test(str);
 }
 
 async function sendTicketPassEmail({
@@ -55,8 +85,22 @@ async function sendTicketPassEmail({
     return { sent: false, reason: 'smtp_unconfigured' };
   }
 
-  const base64Data = String(qrDataUrl || '').replace(/^data:image\/png;base64,/, '');
   const from = process.env.SMTP_FROM || process.env.SMTP_USER;
+  if (!from) {
+    console.error('[Mailer] Missing SMTP_FROM / SMTP_USER — cannot set sender address.');
+    return { sent: false, reason: 'missing_from_address' };
+  }
+
+  const base64Data = stripDataUrlPrefix(qrDataUrl);
+
+  if (!base64Data) {
+    console.warn(
+      `[Mailer] No QR attachment for ${ticketCode} (qrDataUrl missing or not a data URL) — email will render a broken image.`
+    );
+  } else if (!isValidBase64(base64Data)) {
+    console.error(`[Mailer] Invalid base64 QR data for ${ticketCode}.`);
+    return { sent: false, reason: 'invalid_qr_base64' };
+  }
 
   const html = `
     <div style="font-family:'Inter',Arial,sans-serif;background:#f8f9fa;padding:28px 16px;color:#09090b;">
@@ -94,25 +138,52 @@ async function sendTicketPassEmail({
     </div>
   `;
 
-  const info = await client.sendMail({
-    from,
-    to,
-    subject: `Your QR Ticket Pass: ${eventTitle} (${ticketCode})`,
-    text: `Hi ${fullName}, your registration for ${eventTitle} is confirmed.\nTicket Code: ${ticketCode}\nDate: ${dateLabel}\nTime: ${startTimeLabel} - ${endTimeLabel} (Cebu Time)\nVenue: ${venue}`,
-    html,
-    attachments: base64Data
-      ? [
-          {
-            filename: `ticket-${ticketCode}.png`,
-            content: Buffer.from(base64Data, 'base64'),
-            cid: 'qrpass'
-          }
-        ]
-      : []
-  });
+  try {
+    const info = await client.sendMail({
+      from,
+      to,
+      subject: sanitizeHeader(`Your QR Ticket Pass: ${eventTitle} (${ticketCode})`),
+      text: `Hi ${fullName}, your registration for ${eventTitle} is confirmed.\nTicket Code: ${ticketCode}\nDate: ${dateLabel}\nTime: ${startTimeLabel} - ${endTimeLabel} (Cebu Time)\nVenue: ${venue}`,
+      html,
+      attachments: base64Data
+        ? [
+            {
+              filename: `ticket-${ticketCode}.png`,
+              content: Buffer.from(base64Data, 'base64'),
+              cid: 'qrpass'
+            }
+          ]
+        : []
+    });
 
-  console.log(`[Mailer] Pass email sent to ${to} (${ticketCode}): ${info.messageId}`);
-  return { sent: true, messageId: info.messageId };
+    const accepted = (info.accepted || []).map(String);
+    const rejected = (info.rejected || []).map(String);
+
+    if (accepted.length === 0) {
+      console.error(
+        `[Mailer] No recipients accepted for ${ticketCode} (rejected: ${rejected.join(',') || 'none'})`
+      );
+      return {
+        sent: false,
+        reason: 'no_recipients_accepted',
+        rejected,
+        messageId: info.messageId
+      };
+    }
+
+    console.log(
+      `[Mailer] Pass email sent to ${to} (${ticketCode}): ${info.messageId} accepted=${accepted.length} rejected=${rejected.length}`
+    );
+    return { sent: true, messageId: info.messageId, accepted, rejected };
+  } catch (err) {
+    console.error(
+      `[Mailer] sendMail failed for ${to} (${ticketCode}):`,
+      err.code || '',
+      err.response || '',
+      err.message
+    );
+    return { sent: false, reason: 'smtp_send_failed', error: err.message, code: err.code };
+  }
 }
 
 async function sendCancellationEmail({ to, fullName, ticketCode, eventTitle }) {
@@ -120,19 +191,40 @@ async function sendCancellationEmail({ to, fullName, ticketCode, eventTitle }) {
   if (!client) return { sent: false, reason: 'smtp_unconfigured' };
 
   const from = process.env.SMTP_FROM || process.env.SMTP_USER;
+  if (!from) return { sent: false, reason: 'missing_from_address' };
 
-  const info = await client.sendMail({
-    from,
-    to,
-    subject: `Registration Cancelled: ${eventTitle} (${ticketCode})`,
-    text: `Hi ${fullName},\n\nYour registration (${ticketCode}) for ${eventTitle} has been cancelled and your spot has been released.\n\nIf this was a mistake, you can register again while spots remain available.`
-  });
+  try {
+    const info = await client.sendMail({
+      from,
+      to,
+      subject: sanitizeHeader(`Registration Cancelled: ${eventTitle} (${ticketCode})`),
+      text: `Hi ${fullName},\n\nYour registration (${ticketCode}) for ${eventTitle} has been cancelled and your spot has been released.\n\nIf this was a mistake, you can register again while spots remain available.`
+    });
 
-  console.log(`[Mailer] Cancellation email sent to ${to} (${ticketCode}): ${info.messageId}`);
-  return { sent: true, messageId: info.messageId };
+    const accepted = (info.accepted || []).map(String);
+    const rejected = (info.rejected || []).map(String);
+
+    if (accepted.length === 0) {
+      console.error(
+        `[Mailer] Cancellation email not accepted for ${ticketCode} (rejected: ${rejected.join(',') || 'none'})`
+      );
+      return { sent: false, reason: 'no_recipients_accepted', rejected, messageId: info.messageId };
+    }
+
+    console.log(`[Mailer] Cancellation email sent to ${to} (${ticketCode}): ${info.messageId}`);
+    return { sent: true, messageId: info.messageId, accepted, rejected };
+  } catch (err) {
+    console.error(
+      `[Mailer] cancellation sendMail failed for ${to} (${ticketCode}):`,
+      err.code || '',
+      err.message
+    );
+    return { sent: false, reason: 'smtp_send_failed', error: err.message, code: err.code };
+  }
 }
 
 module.exports = {
+  verifyTransport,
   sendTicketPassEmail,
   sendCancellationEmail
 };

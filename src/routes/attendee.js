@@ -10,6 +10,10 @@ const router = express.Router();
 const MOBILE_PH_REGEX = /^09\d{9}$/;
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
+/* -------------------------------------------------------------------------- */
+/* Helpers                                                                    */
+/* -------------------------------------------------------------------------- */
+
 async function getEventWithCounts(eventId) {
   const [rows] = await pool.query(
     `SELECT
@@ -48,6 +52,22 @@ async function getEventWithCounts(eventId) {
     end_time_label: formatTime12h(ev.event_date)
   };
 }
+
+/** Build a safe ticket-code prefix from a title (strips emoji/symbols). */
+function buildTicketPrefix(title) {
+  const cleaned = String(title || 'EVT').replace(/[^A-Za-z0-9 ]/g, ' ');
+  const parts = cleaned.split(/\s+/).filter(Boolean);
+  const prefix = parts
+    .map((w) => w[0] || '')
+    .join('')
+    .toUpperCase()
+    .slice(0, 4);
+  return prefix || 'EVT';
+}
+
+/* -------------------------------------------------------------------------- */
+/* Events                                                                     */
+/* -------------------------------------------------------------------------- */
 
 router.get('/events', async (req, res) => {
   try {
@@ -116,52 +136,57 @@ router.get('/events/:id', async (req, res) => {
   }
 });
 
+/* -------------------------------------------------------------------------- */
+/* Registration — the key fix                                                 */
+/* -------------------------------------------------------------------------- */
+
 router.post('/events/:id/register', async (req, res) => {
+  const eventId = Number(req.params.id);
+  if (!Number.isInteger(eventId) || eventId <= 0) {
+    return res.status(400).json({ error: 'Invalid event ID.' });
+  }
+
+  const fullName = String(req.body.full_name || '').trim();
+  const email = String(req.body.email || '').trim().toLowerCase();
+  const mobile = String(req.body.mobile || '').trim();
+
+  const fieldErrors = {};
+  if (!fullName) {
+    fieldErrors.full_name = 'Full name is required.';
+  }
+  if (!email) {
+    fieldErrors.email = 'Email is required.';
+  } else if (!EMAIL_REGEX.test(email)) {
+    fieldErrors.email = 'Please enter a valid email address.';
+  }
+  if (!mobile) {
+    fieldErrors.mobile = 'Mobile number is required.';
+  } else if (!MOBILE_PH_REGEX.test(mobile)) {
+    fieldErrors.mobile = 'Mobile number must be 11 digits starting with 09 (e.g., 09171234567).';
+  }
+
+  if (Object.keys(fieldErrors).length > 0) {
+    return res.status(400).json({
+      error: 'Please fix the highlighted fields.',
+      fieldErrors
+    });
+  }
+
+  let conn;
   try {
-    const eventId = Number(req.params.id);
-    if (!Number.isInteger(eventId) || eventId <= 0) {
-      return res.status(400).json({ error: 'Invalid event ID.' });
-    }
-
-    const fullName = String(req.body.full_name || '').trim();
-    const email = String(req.body.email || '').trim().toLowerCase();
-    const mobile = String(req.body.mobile || '').trim();
-
-    const fieldErrors = {};
-    if (!fullName) {
-      fieldErrors.full_name = 'Full name is required.';
-    }
-    if (!email) {
-      fieldErrors.email = 'Email is required.';
-    } else if (!EMAIL_REGEX.test(email)) {
-      fieldErrors.email = 'Please enter a valid email address.';
-    }
-    if (!mobile) {
-      fieldErrors.mobile = 'Mobile number is required.';
-    } else if (!MOBILE_PH_REGEX.test(mobile)) {
-      fieldErrors.mobile = 'Mobile number must be 11 digits starting with 09 (e.g., 09171234567).';
-    }
-
-    if (Object.keys(fieldErrors).length > 0) {
-      return res.status(400).json({
-        error: 'Please fix the highlighted fields.',
-        fieldErrors
-      });
-    }
-
+    // 1. Load event + counts
     const ev = await getEventWithCounts(eventId);
     if (!ev || ev.status !== 'PUBLISHED') {
       return res.status(404).json({ error: 'Event not found or unavailable.' });
     }
-
     if (ev.is_ended) {
       return res.status(400).json({ error: 'This event has already ended.' });
     }
-
     if (ev.is_full) {
       return res.status(409).json({ error: 'This event is full.' });
     }
 
+    // 2. Duplicate email check (allow re-register after cancel)
     const [existing] = await pool.query(
       `SELECT id, status FROM registrations
        WHERE event_id = ? AND LOWER(email) = ?
@@ -176,11 +201,8 @@ router.post('/events/:id/register', async (req, res) => {
       });
     }
 
-    const prefix = ev.title
-      .split(/\s+/)
-      .map((w) => w[0] || '')
-      .join('');
-
+    // 3. Generate a unique ticket code
+    const prefix = buildTicketPrefix(ev.title);
     let ticketCode = '';
     for (let attempt = 0; attempt < 10; attempt += 1) {
       const candidate = generateTicketCode(prefix);
@@ -193,24 +215,58 @@ router.post('/events/:id/register', async (req, res) => {
         break;
       }
     }
-
     if (!ticketCode) {
-      return res.status(500).json({ error: 'Could not generate a unique ticket code. Please try again.' });
+      return res.status(500).json({
+        error: 'Could not generate a unique ticket code. Please try again.'
+      });
     }
 
-    const [result] = await pool.query(
-      `INSERT INTO registrations (event_id, full_name, email, mobile, ticket_code, source, status)
-       VALUES (?, ?, ?, ?, ?, 'ONLINE', 'REGISTERED')`,
-      [eventId, fullName, email, mobile, ticketCode]
-    );
+    // 4. Insert or revive cancelled registration in a transaction
+    let registrationId;
+    conn = await pool.getConnection();
+    await conn.beginTransaction();
+    try {
+      if (existing.length > 0 && existing[0].status === 'CANCELLED') {
+        await conn.query(
+          `UPDATE registrations
+           SET full_name = ?,
+               mobile = ?,
+               ticket_code = ?,
+               source = 'ONLINE',
+               status = 'REGISTERED',
+               checked_in_at = NULL,
+               cancelled_at = NULL
+           WHERE id = ?`,
+          [fullName, mobile, ticketCode, existing[0].id]
+        );
+        registrationId = existing[0].id;
+      } else {
+        const [ins] = await conn.query(
+          `INSERT INTO registrations
+             (event_id, full_name, email, mobile, ticket_code, source, status)
+           VALUES (?, ?, ?, ?, ?, 'ONLINE', 'REGISTERED')`,
+          [eventId, fullName, email, mobile, ticketCode]
+        );
+        registrationId = ins.insertId;
+      }
+      await conn.commit();
+    } catch (txErr) {
+      await conn.rollback();
+      throw txErr;
+    } finally {
+      conn.release();
+      conn = null;
+    }
 
+    // 5. Generate QR
     const qrDataUrl = await QRCode.toDataURL(ticketCode, {
       width: 240,
       margin: 2,
       errorCorrectionLevel: 'M'
     });
 
-    sendTicketPassEmail({
+    // 6. Send email — await so we know the real result
+    const mailResult = await sendTicketPassEmail({
       to: email,
       fullName,
       ticketCode,
@@ -220,13 +276,16 @@ router.post('/events/:id/register', async (req, res) => {
       startTimeLabel: ev.start_time_label,
       endTimeLabel: ev.end_time_label,
       venue: ev.venue
-    }).catch((mailErr) => {
-      console.error('Failed to send registration email:', mailErr);
     });
+    console.log('[public-register] mail result:', JSON.stringify(mailResult));
+
+    const warning = mailResult.sent
+      ? null
+      : `Ticket issued, but the confirmation email could not be sent (${mailResult.reason || 'unknown'}). Save the QR on screen or use Find Ticket later.`;
 
     return res.status(201).json({
       registration: {
-        id: result.insertId,
+        id: registrationId,
         full_name: fullName,
         email,
         mobile,
@@ -241,7 +300,9 @@ router.post('/events/:id/register', async (req, res) => {
           start_time_label: ev.start_time_label,
           end_time_label: ev.end_time_label
         }
-      }
+      },
+      email: mailResult,
+      warning
     });
   } catch (err) {
     if (err && err.code === 'ER_DUP_ENTRY') {
@@ -252,8 +313,14 @@ router.post('/events/:id/register', async (req, res) => {
     }
     console.error('POST /api/events/:id/register error:', err);
     return res.status(500).json({ error: 'Registration failed. Please try again.' });
+  } finally {
+    if (conn) conn.release();
   }
 });
+
+/* -------------------------------------------------------------------------- */
+/* Ticket lookup                                                              */
+/* -------------------------------------------------------------------------- */
 
 router.get('/tickets/lookup', async (req, res) => {
   try {

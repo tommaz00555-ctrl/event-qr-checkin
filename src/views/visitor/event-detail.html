@@ -251,6 +251,7 @@
 
   <script>
     const eventId = window.location.pathname.split('/').filter(Boolean).pop();
+    const REGISTER_BTN_LABEL = 'Complete Registration & Generate QR →';
 
     function escapeHtml(value) {
       return String(value ?? '')
@@ -295,6 +296,12 @@
       if (labelText) btn.textContent = labelText;
     }
 
+    function restoreRegisterButton() {
+      const btn = document.getElementById('register-btn');
+      btn.disabled = false;
+      btn.textContent = REGISTER_BTN_LABEL;
+    }
+
     function applyEventState(ev) {
       document.title = `${ev.title} — CubeTech QR Check-in`;
       document.getElementById('ev-title').textContent = ev.title;
@@ -331,7 +338,7 @@
         setFormDisabled(true, 'Event Full');
       } else {
         badgeWrap.innerHTML = '<span class="badge badge-ok">Open</span>';
-        setFormDisabled(false, 'Complete Registration & Generate QR →');
+        setFormDisabled(false, REGISTER_BTN_LABEL);
       }
     }
 
@@ -427,20 +434,33 @@
           }
           document.getElementById('reg-status-banner').innerHTML =
             `<div class="result-box result-invalid">${escapeHtml(data.error || 'Registration could not be completed.')}</div>`;
-          btn.disabled = false;
-          btn.textContent = 'Complete Registration & Generate QR →';
+          restoreRegisterButton();
           return;
         }
 
+        // Success — ticket issued. Now surface email status honestly.
+        const emailSent = Boolean(data.email && data.email.sent);
+        const ticketCode = escapeHtml(data.registration.ticket_code);
+        const safeEmail = escapeHtml(payload.email);
+        const reason = escapeHtml((data.email && data.email.reason) || 'unknown');
+
+        const bannerClass = emailSent ? 'result-checked_in' : 'result-invalid';
+        const bannerMsg = emailSent
+          ? `Ticket <strong>${ticketCode}</strong> issued! Confirmation email sent to <strong>${safeEmail}</strong>.`
+          : `Ticket <strong>${ticketCode}</strong> issued, but the confirmation email could not be sent (${reason}). Save the QR below or use <a href="/ticket">Find Ticket</a> later.`;
+
         document.getElementById('reg-status-banner').innerHTML =
-          `<div class="result-box result-checked_in">Ticket <strong>${escapeHtml(data.registration.ticket_code)}</strong> issued!</div>`;
+          `<div class="result-box ${bannerClass}">${bannerMsg}</div>`;
+
         renderTicketPass(data.registration);
         await loadEventDetail();
+
+        // loadEventDetail() resets the form/button, but keep it safe.
+        restoreRegisterButton();
       } catch (err) {
         document.getElementById('reg-status-banner').innerHTML =
           '<div class="result-box result-invalid">Network error during registration. Please try again.</div>';
-        btn.disabled = false;
-        btn.textContent = 'Complete Registration & Generate QR →';
+        restoreRegisterButton();
       }
     });
 

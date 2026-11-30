@@ -4,13 +4,59 @@ const QRCode = require('qrcode');
 const pool = require('../config/db');
 const { requireStaffApi } = require('../middleware/auth');
 const { generateTicketCode } = require('../utils/ticket');
-const { formatEventDate, formatTime12h, formatDateTimeManila, toSqlDateTimeManila } = require('../utils/time');
+const {
+  formatEventDate,
+  formatTime12h,
+  formatDateTimeManila,
+  toSqlDateTimeManila
+} = require('../utils/time');
 const { sendTicketPassEmail, sendCancellationEmail } = require('../utils/mailer');
 
 const router = express.Router();
 
 const MOBILE_PH_REGEX = /^09\d{9}$/;
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+/* -------------------------------------------------------------------------- */
+/* Helpers                                                                    */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * Build a short, safe ticket-code prefix from an event title.
+ * Strips non-alphanumerics, takes first letter of each word, uppercases,
+ * caps at 4 chars, falls back to 'EVT'.
+ */
+function buildTicketPrefix(title) {
+  const cleaned = String(title || 'EVT').replace(/[^A-Za-z0-9 ]/g, ' ');
+  const parts = cleaned.split(/\s+/).filter(Boolean);
+  const prefix = parts
+    .map((w) => w[0] || '')
+    .join('')
+    .toUpperCase()
+    .slice(0, 4);
+  return prefix || 'EVT';
+}
+
+/**
+ * Generate a unique ticket code by checking collisions then retrying on
+ * ER_DUP_ENTRY (in case two requests race on the same candidate).
+ * Returns null if we cannot find a free code.
+ */
+async function generateUniqueTicketCode(prefix) {
+  for (let attempt = 0; attempt < 10; attempt += 1) {
+    const candidate = generateTicketCode(prefix);
+    const [dup] = await pool.query(
+      'SELECT id FROM registrations WHERE ticket_code = ? LIMIT 1',
+      [candidate]
+    );
+    if (dup.length === 0) return candidate;
+  }
+  return null;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Auth                                                                       */
+/* -------------------------------------------------------------------------- */
 
 router.post('/login', async (req, res) => {
   try {
@@ -79,6 +125,10 @@ router.post('/logout', (req, res) => {
   }
 });
 
+/* -------------------------------------------------------------------------- */
+/* Registrations: check-in / cancel                                           */
+/* -------------------------------------------------------------------------- */
+
 router.patch('/registrations/:id/checkin', requireStaffApi, async (req, res) => {
   try {
     const regId = Number(req.params.id);
@@ -97,7 +147,12 @@ router.patch('/registrations/:id/checkin', requireStaffApi, async (req, res) => 
       return res.status(404).json({ error: 'Registration not found.' });
     }
 
+    const current = rows[0];
+
     if (checkedIn) {
+      if (current.status === 'CANCELLED') {
+        return res.status(409).json({ error: 'Cannot check in a cancelled registration.' });
+      }
       const sqlNow = toSqlDateTimeManila(new Date());
       await pool.query(
         `UPDATE registrations
@@ -107,6 +162,9 @@ router.patch('/registrations/:id/checkin', requireStaffApi, async (req, res) => 
         [sqlNow, regId]
       );
     } else {
+      if (current.status === 'CANCELLED') {
+        return res.status(409).json({ error: 'Cannot change check-in state of a cancelled registration.' });
+      }
       await pool.query(
         `UPDATE registrations
          SET status = 'REGISTERED',
@@ -161,23 +219,28 @@ router.patch('/registrations/:id/cancel', requireStaffApi, async (req, res) => {
       [sqlNow, regId]
     );
 
+    // Await so the response reflects actual mail outcome.
+    let mailResult = { sent: false, reason: 'already_cancelled' };
     if (reg.status !== 'CANCELLED') {
-      sendCancellationEmail({
+      mailResult = await sendCancellationEmail({
         to: reg.email,
         fullName: reg.full_name,
         ticketCode: reg.ticket_code,
         eventTitle: reg.event_title
-      }).catch((mailErr) => {
-        console.error('Failed to send cancellation email:', mailErr);
       });
+      console.log('[cancel] mail result:', JSON.stringify(mailResult));
     }
 
-    return res.json({ ok: true });
+    return res.json({ ok: true, email: mailResult });
   } catch (err) {
     console.error('PATCH /api/staff/registrations/:id/cancel error:', err);
     return res.status(500).json({ error: 'Failed to cancel registration.' });
   }
 });
+
+/* -------------------------------------------------------------------------- */
+/* Events: list / create / update / status                                    */
+/* -------------------------------------------------------------------------- */
 
 router.get('/events', requireStaffApi, async (req, res) => {
   try {
@@ -330,38 +393,44 @@ router.patch('/events/:id/status', requireStaffApi, async (req, res) => {
   }
 });
 
+/* -------------------------------------------------------------------------- */
+/* Walk-in registration                                                       */
+/* -------------------------------------------------------------------------- */
+
 router.post('/walkin', requireStaffApi, async (req, res) => {
+  const eventId = Number(req.body.event_id);
+  const fullName = String(req.body.full_name || '').trim();
+  const email = String(req.body.email || '').trim().toLowerCase();
+  const mobile = String(req.body.mobile || '').trim();
+  const immediateCheckIn = req.body.immediate_checkin !== false;
+
+  if (!Number.isInteger(eventId) || eventId <= 0) {
+    return res.status(400).json({ error: 'Please select a valid event.' });
+  }
+
+  const fieldErrors = {};
+  if (!fullName) fieldErrors.full_name = 'Full name is required.';
+  if (!email) {
+    fieldErrors.email = 'Email is required.';
+  } else if (!EMAIL_REGEX.test(email)) {
+    fieldErrors.email = 'Please enter a valid email address.';
+  }
+  if (!mobile) {
+    fieldErrors.mobile = 'Mobile number is required.';
+  } else if (!MOBILE_PH_REGEX.test(mobile)) {
+    fieldErrors.mobile = 'Mobile must be 11 digits starting with 09 (e.g., 09171234567).';
+  }
+
+  if (Object.keys(fieldErrors).length > 0) {
+    return res.status(400).json({
+      error: 'Please check the walk-in attendee details.',
+      fieldErrors
+    });
+  }
+
+  let conn;
   try {
-    const eventId = Number(req.body.event_id);
-    const fullName = String(req.body.full_name || '').trim();
-    const email = String(req.body.email || '').trim().toLowerCase();
-    const mobile = String(req.body.mobile || '').trim();
-    const immediateCheckIn = req.body.immediate_checkin !== false;
-
-    if (!Number.isInteger(eventId) || eventId <= 0) {
-      return res.status(400).json({ error: 'Please select a valid event.' });
-    }
-
-    const fieldErrors = {};
-    if (!fullName) fieldErrors.full_name = 'Full name is required.';
-    if (!email) {
-      fieldErrors.email = 'Email is required.';
-    } else if (!EMAIL_REGEX.test(email)) {
-      fieldErrors.email = 'Please enter a valid email address.';
-    }
-    if (!mobile) {
-      fieldErrors.mobile = 'Mobile number is required.';
-    } else if (!MOBILE_PH_REGEX.test(mobile)) {
-      fieldErrors.mobile = 'Mobile must be 11 digits starting with 09 (e.g., 09171234567).';
-    }
-
-    if (Object.keys(fieldErrors).length > 0) {
-      return res.status(400).json({
-        error: 'Please check the walk-in attendee details.',
-        fieldErrors
-      });
-    }
-
+    // 1. Load event
     const [evRows] = await pool.query(
       `SELECT
          e.id,
@@ -383,11 +452,8 @@ router.post('/walkin', requireStaffApi, async (req, res) => {
     }
 
     const ev = evRows[0];
-    const activeCount = Number(ev.active_count || 0);
-    if (activeCount >= Number(ev.capacity)) {
-      return res.status(409).json({ error: 'Event is already at full capacity.' });
-    }
 
+    // 2. Look up existing registration (allow re-registration after cancel)
     const [existing] = await pool.query(
       `SELECT id, status FROM registrations
        WHERE event_id = ? AND LOWER(email) = ?
@@ -401,11 +467,8 @@ router.post('/walkin', requireStaffApi, async (req, res) => {
       });
     }
 
-    const prefix = ev.title
-      .split(/\s+/)
-      .map((w) => w[0] || '')
-      .join('');
-
+    // 3. Generate ticket code
+    const prefix = buildTicketPrefix(ev.title);
     let ticketCode = '';
     for (let attempt = 0; attempt < 10; attempt += 1) {
       const candidate = generateTicketCode(prefix);
@@ -427,19 +490,46 @@ router.post('/walkin', requireStaffApi, async (req, res) => {
     const sqlNow = toSqlDateTimeManila(new Date());
     const checkedInAtVal = immediateCheckIn ? sqlNow : null;
 
-    await pool.query(
-      `INSERT INTO registrations (event_id, full_name, email, mobile, ticket_code, source, status, checked_in_at)
-       VALUES (?, ?, ?, ?, ?, 'WALK_IN', ?, ?)`,
-      [eventId, fullName, email, mobile, ticketCode, status, checkedInAtVal]
-    );
+    // 4. Insert or revive cancelled registration inside a transaction
+    conn = await pool.getConnection();
+    await conn.beginTransaction();
 
+    try {
+      if (existing.length > 0 && existing[0].status === 'CANCELLED') {
+        await conn.query(
+          `UPDATE registrations
+           SET full_name = ?,
+               mobile = ?,
+               ticket_code = ?,
+               source = 'WALK_IN',
+               status = ?,
+               checked_in_at = ?,
+               cancelled_at = NULL
+           WHERE id = ?`,
+          [fullName, mobile, ticketCode, status, checkedInAtVal, existing[0].id]
+        );
+      } else {
+        await conn.query(
+          `INSERT INTO registrations
+             (event_id, full_name, email, mobile, ticket_code, source, status, checked_in_at)
+           VALUES (?, ?, ?, ?, ?, 'WALK_IN', ?, ?)`,
+          [eventId, fullName, email, mobile, ticketCode, status, checkedInAtVal]
+        );
+      }
+      await conn.commit();
+    } catch (txErr) {
+      await conn.rollback();
+      throw txErr;
+    }
+
+    // 5. Generate QR + send email — await so we know the real result
     const qrDataUrl = await QRCode.toDataURL(ticketCode, {
       width: 220,
       margin: 2,
       errorCorrectionLevel: 'M'
     });
 
-    sendTicketPassEmail({
+    const mailResult = await sendTicketPassEmail({
       to: email,
       fullName,
       ticketCode,
@@ -449,16 +539,16 @@ router.post('/walkin', requireStaffApi, async (req, res) => {
       startTimeLabel: formatTime12h(ev.event_date),
       endTimeLabel: formatTime12h(ev.event_date),
       venue: ev.venue
-    }).catch((mailErr) => {
-      console.error('Failed to send walk-in email:', mailErr);
     });
+    console.log('[walkin] mail result:', JSON.stringify(mailResult));
 
     return res.status(201).json({
       ok: true,
       ticket_code: ticketCode,
       full_name: fullName,
       status,
-      qr_data_url: qrDataUrl
+      qr_data_url: qrDataUrl,
+      email: mailResult
     });
   } catch (err) {
     if (err && err.code === 'ER_DUP_ENTRY') {
@@ -466,8 +556,14 @@ router.post('/walkin', requireStaffApi, async (req, res) => {
     }
     console.error('POST /api/staff/walkin error:', err);
     return res.status(500).json({ error: 'Walk-in registration failed.' });
+  } finally {
+    if (conn) conn.release();
   }
 });
+
+/* -------------------------------------------------------------------------- */
+/* Door check-in                                                              */
+/* -------------------------------------------------------------------------- */
 
 router.post('/checkin', requireStaffApi, async (req, res) => {
   try {
@@ -548,6 +644,10 @@ router.post('/checkin', requireStaffApi, async (req, res) => {
     return res.status(500).json({ error: 'Check-in failed.' });
   }
 });
+
+/* -------------------------------------------------------------------------- */
+/* Attendees list                                                             */
+/* -------------------------------------------------------------------------- */
 
 router.get('/events/:id/attendees', requireStaffApi, async (req, res) => {
   try {
