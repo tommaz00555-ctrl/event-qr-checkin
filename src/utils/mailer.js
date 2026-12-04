@@ -1,11 +1,6 @@
 const nodemailer = require('nodemailer');
 
 let transporter = null;
-let resendClient = null;
-
-/* -------------------------------------------------------------------------- */
-/* SMTP transport (local dev / any host that allows outbound SMTP)            */
-/* -------------------------------------------------------------------------- */
 
 function getTransporter() {
   if (transporter) return transporter;
@@ -30,62 +25,6 @@ function getTransporter() {
 
   return transporter;
 }
-
-/* -------------------------------------------------------------------------- */
-/* Resend HTTP API transport (works on Railway Free/Hobby)                    */
-/* -------------------------------------------------------------------------- */
-
-function getResendClient() {
-  if (resendClient) return resendClient;
-  const apiKey = process.env.RESEND_API_KEY;
-  if (!apiKey) return null;
-
-  // Lazy-require so local dev without `resend` installed still works.
-  try {
-    const { Resend } = require('resend');
-    resendClient = new Resend(apiKey);
-    return resendClient;
-  } catch (err) {
-    console.warn('[Mailer] RESEND_API_KEY is set but `resend` package is not installed. Run: npm install resend');
-    return null;
-  }
-}
-
-async function verifyTransport() {
-  const smtp = getTransporter();
-  const resend = getResendClient();
-
-  const smtpResult = smtp
-    ? await (async () => {
-        try {
-          await smtp.verify();
-          console.log('[Mailer] SMTP connection verified.');
-          return { ok: true, transport: 'smtp' };
-        } catch (err) {
-          console.error('[Mailer] SMTP verify failed:', err.code, err.message);
-          return { ok: false, transport: 'smtp', reason: 'smtp_verify_failed', error: err.message };
-        }
-      })()
-    : { ok: false, transport: 'smtp', reason: 'smtp_unconfigured' };
-
-  if (smtpResult.ok) return smtpResult;
-
-  if (resend) {
-    console.log('[Mailer] Falling back to Resend HTTP API.');
-    return { ok: true, transport: 'resend' };
-  }
-
-  if (!smtp && !resend) {
-    console.warn('[Mailer] No mail transport configured (need SMTP_* or RESEND_API_KEY).');
-    return { ok: false, reason: 'no_transport_configured' };
-  }
-
-  return smtpResult;
-}
-
-/* -------------------------------------------------------------------------- */
-/* Helpers                                                                    */
-/* -------------------------------------------------------------------------- */
 
 function escapeHtml(value) {
   return String(value ?? '')
@@ -112,10 +51,6 @@ function isValidBase64(str) {
   return /^[A-Za-z0-9+/=\s]+$/.test(str);
 }
 
-/* -------------------------------------------------------------------------- */
-/* SMTP send                                                                  */
-/* -------------------------------------------------------------------------- */
-
 async function sendViaSmtp({ to, subject, text, html, attachments }) {
   const client = getTransporter();
   if (!client) return { attempted: false, reason: 'smtp_unconfigured' };
@@ -126,28 +61,13 @@ async function sendViaSmtp({ to, subject, text, html, attachments }) {
   try {
     const info = await client.sendMail({ from, to, subject, text, html, attachments });
     const accepted = (info.accepted || []).map(String);
-    const rejected = (info.rejected || []).map(String);
     if (accepted.length === 0) {
-      return { attempted: true, ok: false, reason: 'no_recipients_accepted', rejected, messageId: info.messageId };
+      return { attempted: true, ok: false, reason: 'no_recipients_accepted', messageId: info.messageId };
     }
-    return { attempted: true, ok: true, messageId: info.messageId, accepted, rejected, transport: 'smtp' };
+    return { attempted: true, ok: true, messageId: info.messageId, transport: 'smtp' };
   } catch (err) {
-    // Common Railway blockers: ETIMEDOUT, ESOCKET, ECONNECTION, EHOSTUNREACH.
-    // Treat these as "SMTP blocked" so we can fall back to Resend.
-    const blocked =
-      err.code === 'ETIMEDOUT' ||
-      err.code === 'ESOCKET' ||
-      err.code === 'ECONNECTION' ||
-      err.code === 'EHOSTUNREACH' ||
-      err.code === 'ENETUNREACH';
-
-    console.error(
-      `[Mailer] SMTP sendMail failed (${blocked ? 'network-blocked' : 'rejected'}):`,
-      err.code || '',
-      err.response || '',
-      err.message
-    );
-
+    const blocked = ['ETIMEDOUT', 'ESOCKET', 'ECONNECTION', 'EHOSTUNREACH', 'ENETUNREACH'].includes(err.code);
+    console.error(`[Mailer] SMTP failed (${blocked ? 'network-blocked' : 'rejected'}):`, err.code || '', err.message);
     return {
       attempted: true,
       ok: false,
@@ -158,81 +78,107 @@ async function sendViaSmtp({ to, subject, text, html, attachments }) {
   }
 }
 
-/* -------------------------------------------------------------------------- */
-/* Resend send                                                                */
-/* -------------------------------------------------------------------------- */
+async function sendViaMailjet({ to, toName, subject, text, html, attachments }) {
+  const apiKey = process.env.MAILJET_API_KEY;
+  const secretKey = process.env.MAILJET_SECRET_KEY;
+  if (!apiKey || !secretKey) {
+    return { attempted: false, reason: 'mailjet_unconfigured' };
+  }
 
-async function sendViaResend({ to, subject, text, html, attachments }) {
-  const client = getResendClient();
-  if (!client) return { attempted: false, reason: 'resend_unconfigured' };
+  const fromEmail = process.env.MAILJET_FROM_EMAIL || process.env.SMTP_USER;
+  const fromName = process.env.MAILJET_FROM_NAME || 'CubeTech Events';
+  if (!fromEmail) {
+    return { attempted: false, reason: 'missing_mailjet_from_email' };
+  }
 
-  const from = process.env.RESEND_FROM || 'CubeTech Events <onboarding@resend.dev>';
+  const formattedAttachments = (attachments || []).map((a) => ({
+    ContentType: a.contentType || 'image/png',
+    Filename: a.filename,
+    Base64Content: Buffer.isBuffer(a.content)
+      ? a.content.toString('base64')
+      : String(a.content)
+  }));
+
+  const formattedInline = (attachments || [])
+    .filter((a) => a.cid)
+    .map((a) => ({
+      ContentType: a.contentType || 'image/png',
+      Filename: a.filename,
+      ContentID: a.cid,
+      Base64Content: Buffer.isBuffer(a.content)
+        ? a.content.toString('base64')
+        : String(a.content)
+    }));
+
+  const message = {
+    From: {
+      Email: fromEmail,
+      Name: fromName
+    },
+    To: [
+      {
+        Email: String(to).trim(),
+        Name: toName ? sanitizeHeader(toName) : String(to).trim()
+      }
+    ],
+    Subject: subject,
+    TextPart: text,
+    ...(html ? { HTMLPart: html } : {}),
+    ...(formattedAttachments.length ? { Attachments: formattedAttachments } : {}),
+    ...(formattedInline.length ? { InlinedAttachments: formattedInline } : {})
+  };
 
   try {
-    const payload = {
-      from,
-      to,
-      subject,
-      text,
-      html,
-      attachments: (attachments || []).map((a) => ({
-        filename: a.filename,
-        content: Buffer.isBuffer(a.content)
-          ? a.content.toString('base64')
-          : Buffer.from(String(a.content), 'base64').toString('base64'),
-        // Resend uses `content_id` for inline CIDs (not `cid`).
-        content_id: a.cid || undefined
-      }))
-    };
+    const authToken = Buffer.from(`${apiKey}:${secretKey}`).toString('base64');
+    const res = await fetch('https://api.mailjet.com/v3.1/send', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Basic ${authToken}`
+      },
+      body: JSON.stringify({ Messages: [message] })
+    });
 
-    const { data, error } = await client.emails.send(payload);
+    const data = await res.json().catch(() => ({}));
+    const msgResult = Array.isArray(data.Messages) ? data.Messages[0] : null;
 
-    if (error) {
-      console.error('[Mailer] Resend API error:', error.name, error.message);
-      return { attempted: true, ok: false, reason: 'resend_api_error', error: error.message };
+    if (!res.ok || !msgResult || msgResult.Status !== 'success') {
+      const errMsg =
+        msgResult?.Errors?.[0]?.ErrorMessage ||
+        data.ErrorMessage ||
+        `Mailjet HTTP ${res.status}`;
+      console.error('[Mailer] Mailjet API error:', res.status, JSON.stringify(data));
+      return { attempted: true, ok: false, reason: 'mailjet_api_error', error: errMsg };
     }
 
-    console.log(`[Mailer] Resend email sent to ${to}: ${data.id}`);
-    return { attempted: true, ok: true, messageId: data.id, accepted: [String(to)], rejected: [], transport: 'resend' };
+    const messageId = msgResult.To?.[0]?.MessageID || '';
+    console.log(`[Mailer] Mailjet email sent to ${to}: ${messageId}`);
+    return { attempted: true, ok: true, messageId: String(messageId), transport: 'mailjet' };
   } catch (err) {
-    console.error('[Mailer] Resend exception:', err.message);
-    return { attempted: true, ok: false, reason: 'resend_exception', error: err.message };
+    console.error('[Mailer] Mailjet exception:', err.message);
+    return { attempted: true, ok: false, reason: 'mailjet_exception', error: err.message };
   }
 }
 
-/* -------------------------------------------------------------------------- */
-/* Orchestrator: try SMTP, fall back to Resend on network block               */
-/* -------------------------------------------------------------------------- */
+async function deliver({ to, toName, subject, text, html, attachments }) {
+  if (process.env.MAILJET_API_KEY && process.env.MAILJET_SECRET_KEY) {
+    const mj = await sendViaMailjet({ to, toName, subject, text, html, attachments });
+    if (mj.ok) {
+      return { sent: true, messageId: mj.messageId, transport: 'mailjet' };
+    }
+    return { sent: false, reason: mj.reason, error: mj.error };
+  }
 
-async function deliver({ to, subject, text, html, attachments }) {
   const smtp = await sendViaSmtp({ to, subject, text, html, attachments });
+  if (smtp.ok) return { sent: true, messageId: smtp.messageId, transport: 'smtp' };
 
-  if (smtp.ok) return smtp;
-
-  // Only fall back if SMTP couldn't reach the server (network block).
-  // If SMTP was attempted and rejected the message (auth/sender/recipient),
-  // falling back won't help — return the SMTP failure directly.
-  if (smtp.attempted && smtp.reason !== 'smtp_blocked') {
-    return { sent: false, reason: smtp.reason, error: smtp.error, code: smtp.code };
-  }
-
-  const resend = await sendViaResend({ to, subject, text, html, attachments });
-  if (resend.ok) {
-    return { sent: true, messageId: resend.messageId, accepted: resend.accepted, rejected: resend.rejected, transport: 'resend' };
-  }
-
-  // Both failed — report the most informative reason.
   return {
     sent: false,
-    reason: resend.reason || smtp.reason || 'all_transports_failed',
-    error: resend.error || smtp.error || '',
+    reason: smtp.reason || 'all_transports_failed',
+    error: smtp.error || '',
     code: smtp.code || ''
   };
 }
-
-/* -------------------------------------------------------------------------- */
-/* Public API                                                                 */
-/* -------------------------------------------------------------------------- */
 
 async function sendTicketPassEmail({
   to,
@@ -246,18 +192,11 @@ async function sendTicketPassEmail({
   venue
 }) {
   const base64Data = stripDataUrlPrefix(qrDataUrl);
-
-  if (!base64Data) {
-    console.warn(
-      `[Mailer] No QR attachment for ${ticketCode} (qrDataUrl missing or not a data URL) — email will render a broken image.`
-    );
-  } else if (!isValidBase64(base64Data)) {
-    console.error(`[Mailer] Invalid base64 QR data for ${ticketCode}.`);
+  if (base64Data && !isValidBase64(base64Data)) {
     return { sent: false, reason: 'invalid_qr_base64' };
   }
 
   const subject = sanitizeHeader(`Your QR Ticket Pass: ${eventTitle} (${ticketCode})`);
-
   const text =
     `Hi ${fullName}, your registration for ${eventTitle} is confirmed.\n` +
     `Ticket Code: ${ticketCode}\nDate: ${dateLabel}\n` +
@@ -275,7 +214,7 @@ async function sendTicketPassEmail({
         </p>
 
         <div style="text-align:center;padding:18px;border:1px dashed #a1a1aa;border-radius:8px;background:#fafafa;margin-bottom:18px;">
-          <img src="cid:qrpass" alt="QR Pass ${escapeHtml(ticketCode)}" width="200" height="200" style="display:block;margin:0 auto 10px;background:#ffffff;padding:8px;border:1px solid #e4e4e7;" />
+          ${base64Data ? `<img src="cid:qrpass" alt="QR Pass ${escapeHtml(ticketCode)}" width="200" height="200" style="display:block;margin:0 auto 10px;background:#ffffff;padding:8px;border:1px solid #e4e4e7;" />` : ''}
           <div style="font-family:monospace;font-size:18px;font-weight:700;letter-spacing:3px;color:#09090b;">
             ${escapeHtml(ticketCode)}
           </div>
@@ -300,10 +239,17 @@ async function sendTicketPassEmail({
   `;
 
   const attachments = base64Data
-    ? [{ filename: `ticket-${ticketCode}.png`, content: Buffer.from(base64Data, 'base64'), cid: 'qrpass' }]
+    ? [
+        {
+          filename: `ticket-${ticketCode}.png`,
+          contentType: 'image/png',
+          content: Buffer.from(base64Data, 'base64'),
+          cid: 'qrpass'
+        }
+      ]
     : [];
 
-  return deliver({ to, subject, text, html, attachments });
+  return deliver({ to, toName: fullName, subject, text, html, attachments });
 }
 
 async function sendCancellationEmail({ to, fullName, ticketCode, eventTitle }) {
@@ -312,11 +258,10 @@ async function sendCancellationEmail({ to, fullName, ticketCode, eventTitle }) {
     `Hi ${fullName},\n\nYour registration (${ticketCode}) for ${eventTitle} has been cancelled and your spot has been released.\n\n` +
     `If this was a mistake, you can register again while spots remain available.`;
 
-  return deliver({ to, subject, text, html: null, attachments: [] });
+  return deliver({ to, toName: fullName, subject, text, html: null, attachments: [] });
 }
 
 module.exports = {
-  verifyTransport,
   sendTicketPassEmail,
   sendCancellationEmail
 };
